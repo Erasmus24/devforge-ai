@@ -1,26 +1,333 @@
+
 @import "tailwindcss";
 
+/* =========================================
+   DEVFORGE AI - GLOBAL THEME
+========================================= */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #080b12;
+  --foreground: #f1f5f9;
+  --cyan-primary: #22d3ee;
+  --cyan-light: #67e8f9;
+  --cyan-soft: #a5f3fc;
+  --cyan-dark: #0891b2;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+* {
+  box-sizing: border-box;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+/* =========================================
+   LOGO GLOW
+========================================= */
+
+.glow-logo {
+  color: var(--cyan-light);
+  animation: logo-glow 2s ease-in-out infinite alternate;
+}
+
+@keyframes logo-glow {
+  from {
+    text-shadow:
+      0 0 5px rgba(103, 232, 249, 0.6),
+      0 0 12px rgba(34, 211, 238, 0.5),
+      0 0 25px rgba(34, 211, 238, 0.4),
+      0 0 40px rgba(8, 145, 178, 0.3);
+  }
+
+  to {
+    text-shadow:
+      0 0 10px rgba(103, 232, 249, 1),
+      0 0 20px rgba(34, 211, 238, 0.9),
+      0 0 40px rgba(34, 211, 238, 0.7),
+      0 0 60px rgba(8, 145, 178, 0.5);
+  }
+}
+
+/* =========================================
+   HEADING GLOW
+========================================= */
+
+.glow-heading {
+  color: var(--cyan-soft);
+  animation: heading-glow 2.5s ease-in-out infinite alternate;
+}
+
+@keyframes heading-glow {
+  from {
+    text-shadow:
+      0 0 4px rgba(103, 232, 249, 0.3),
+      0 0 10px rgba(34, 211, 238, 0.2);
+  }
+
+  to {
+    text-shadow:
+      0 0 8px rgba(103, 232, 249, 0.7),
+      0 0 18px rgba(34, 211, 238, 0.5);
+  }
+}
+
+/* =========================================
+   INTERACTIVE GLOW
+========================================= */
+
+.glow-interactive {
+  transition:
+    box-shadow 0.3s ease,
+    border-color 0.3s ease,
+    transform 0.3s ease,
+    background-color 0.3s ease;
+}
+
+.glow-interactive:hover:not(:disabled) {
+  box-shadow:
+    0 0 8px rgba(34, 211, 238, 0.2),
+    0 0 18px rgba(34, 211, 238, 0.15);
+
+  border-color: rgba(34, 211, 238, 0.5);
+}
+
+/* =========================================
+   WHITE GLOVE CURSOR
+========================================= */
+
+button,
+a,
+[role="button"],
+input[type="submit"],
+select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M11 27 L5 17 Q3 13 6 12 Q8 11 10 14 L12 17 L12 6 Q12 3 15 3 Q18 3 18 6 L18 14 L19 10 Q20 7 23 8 Q26 9 25 12 L25 17 Q29 15 30 19 L28 25 Q26 30 20 30 L15 30 Q12 30 11 27 Z' fill='white' stroke='%23080b12' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") 12 4, pointer;
+}
+
+/* =========================================
+   CONTINUOUS TYPING ANIMATION
+========================================= */
+
+.typing-text {
+  display: block;
+  width: 31ch;
+  max-width: 100%;
+  height: 1.3em;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: top;
+  margin-top: 0.15em;
+
+  border-right: 3px solid var(--cyan-light);
+
+  animation:
+    typing-cycle 7s steps(31, end) infinite,
+    typing-cursor 0.8s step-end infinite;
+}
+
+/* Type, pause, delete, pause */
+
+@keyframes typing-cycle {
+  0% {
+    width: 0;
+  }
+
+  40% {
+    width: 31ch;
+  }
+
+  55% {
+    width: 31ch;
+  }
+
+  95% {
+    width: 0;
+  }
+
+  100% {
+    width: 0;
+  }
+}
+
+/* Blinking cursor */
+
+@keyframes typing-cursor {
+  50% {
+    border-color: transparent;
+  }
+}
+
+/* =========================================
+   MARKDOWN RESPONSE STYLING
+========================================= */
+
+.markdown-content {
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3 {
+  color: #f1f5f9;
+  font-weight: 600;
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
+  line-height: 1.4;
+}
+
+.markdown-content h1 {
+  font-size: 1.5rem;
+}
+
+.markdown-content h2 {
+  font-size: 1.25rem;
+}
+
+.markdown-content h3 {
+  font-size: 1.05rem;
+}
+
+.markdown-content p {
+  margin-bottom: 1rem;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  margin: 0.75rem 0 1rem 1.5rem;
+}
+
+.markdown-content ul {
+  list-style: disc;
+}
+
+.markdown-content ol {
+  list-style: decimal;
+}
+
+.markdown-content li {
+  margin-bottom: 0.4rem;
+  padding-left: 0.25rem;
+}
+
+.markdown-content strong {
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.markdown-content a {
+  color: #67e8f9;
+  text-decoration: underline;
+}
+
+.markdown-content blockquote {
+  border-left: 3px solid #22d3ee;
+  margin: 1rem 0;
+  padding: 0.5rem 1rem;
+  background: rgba(34, 211, 238, 0.05);
+  color: #94a3b8;
+}
+
+.markdown-content pre {
+  overflow-x: auto;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.75rem;
+  background: #070b12;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.markdown-content pre code {
+  color: #a5f3fc;
+  background: transparent;
+  padding: 0;
+}
+
+.markdown-content :not(pre) > code {
+  border-radius: 0.3rem;
+  background: rgba(34, 211, 238, 0.1);
+  padding: 0.15rem 0.4rem;
+  color: #67e8f9;
+  font-size: 0.9em;
+}
+
+.markdown-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 12px;
+  display: block;
+  overflow-x: auto;
+}
+
+.markdown-content th,
+.markdown-content td {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0.65rem;
+  text-align: left;
+}
+
+.markdown-content th {
+  background: rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
+}
+
+.markdown-content hr {
+  border-color: rgba(255, 255, 255, 0.1);
+  margin: 1.5rem 0;
+}
+
+.markdown-content input[type="checkbox"] {
+  margin-right: 0.5rem;
+  accent-color: #22d3ee;
+}
+
+/* =========================================
+   ACCESSIBILITY
+========================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  .glow-logo,
+  .glow-heading {
+    animation: none;
+  }
+
+  .glow-logo {
+    text-shadow: 0 0 15px rgba(34, 211, 238, 0.7);
+  }
+
+  .glow-heading {
+    text-shadow: 0 0 8px rgba(34, 211, 238, 0.4);
+  }
+
+  .typing-text {
+    width: auto;
+    max-width: 100%;
+    border-right: none;
+    animation: none;
+  }
+
+  .glow-interactive {
+    transition: none;
+  }
+}
+
+/* =========================================
+   MOBILE RESPONSIVENESS
+========================================= */
+
+@media (max-width: 640px) {
+  .typing-text {
+    font-size: 0.65em;
+  }
 }
