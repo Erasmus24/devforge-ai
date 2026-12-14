@@ -11,9 +11,7 @@ from app.services.code_extraction_service import extract_python_code
 
 
 async def coding_node(state: AgentState) -> dict:
-    """
-    Generate code using the Coding Agent.
-    """
+    """Generate code using the Coding Agent."""
 
     user_request = state["user_request"]
 
@@ -26,9 +24,7 @@ async def coding_node(state: AgentState) -> dict:
 
 
 async def debugging_node(state: AgentState) -> dict:
-    """
-    Analyse generated code using the Debugging Agent.
-    """
+    """Analyse generated code using the Debugging Agent."""
 
     coding_result = state.get("coding_result", "")
 
@@ -51,11 +47,16 @@ async def debugging_node(state: AgentState) -> dict:
 
 async def testing_node(state: AgentState) -> dict:
     """
-    Generate Python tests and execute them inside Docker.
+    Generate Python tests, execute them inside Docker,
+    and preserve the history of every execution attempt.
     """
 
     coding_result = state.get("coding_result", "")
     debugging_result = state.get("debugging_result", "")
+
+    execution_history = list(
+        state.get("test_execution_history", [])
+    )
 
     testing_prompt = f"""
     You are the Testing Agent in DevForge AI.
@@ -94,12 +95,23 @@ async def testing_node(state: AgentState) -> dict:
             timeout=30,
         )
 
+        execution_data = execution_result.model_dump()
+
+        attempt_record = {
+            "attempt": len(execution_history) + 1,
+            **execution_data,
+        }
+
+        execution_history.append(attempt_record)
+
         execution_report = f"""
         ## Generated Test Cases
 
         {testing_result}
 
         ## Actual Docker Test Execution
+
+        Attempt: {attempt_record["attempt"]}
 
         Success: {execution_result.success}
 
@@ -116,11 +128,28 @@ async def testing_node(state: AgentState) -> dict:
             "testing_result": execution_report,
             "source_code": source_code,
             "test_code": test_code,
-            "test_execution_result": execution_result.model_dump(),
+            "test_execution_result": execution_data,
+            "test_execution_history": execution_history,
             "current_agent": "testing",
         }
 
     except Exception as error:
+
+        error_data = {
+            "success": False,
+            "exit_code": None,
+            "output": (
+                f"{type(error).__name__}: {str(error)}"
+            ),
+            "timed_out": False,
+        }
+
+        attempt_record = {
+            "attempt": len(execution_history) + 1,
+            **error_data,
+        }
+
+        execution_history.append(attempt_record)
 
         error_report = f"""
         ## Generated Test Cases
@@ -129,27 +158,25 @@ async def testing_node(state: AgentState) -> dict:
 
         ## Test Execution Error
 
-        {type(error).__name__}: {str(error)}
+        Attempt: {attempt_record["attempt"]}
+
+        {error_data["output"]}
 
         The tests were generated but could not be executed.
         """
 
         return {
             "testing_result": error_report,
-            "test_execution_result": {
-                "success": False,
-                "exit_code": None,
-                "output": str(error),
-                "timed_out": False,
-            },
+            "test_execution_result": error_data,
+            "test_execution_history": execution_history,
             "current_agent": "testing",
         }
 
 
 async def test_failure_debugging_node(state: AgentState) -> dict:
     """
-    Analyse actual Docker test failures and attempt to correct
-    the generated implementation.
+    Analyse actual Docker test failures and attempt
+    to correct the generated implementation.
     """
 
     user_request = state.get("user_request", "")
@@ -185,8 +212,8 @@ async def test_failure_debugging_node(state: AgentState) -> dict:
     3. Determine whether the implementation is incorrect
        or whether a test makes an unsupported assumption.
     4. Explain your findings.
-    5. If the implementation needs correction, provide the
-       complete corrected Python implementation.
+    5. If a correction is needed, provide the complete
+       corrected Python implementation.
 
     IMPORTANT:
 
@@ -208,8 +235,6 @@ async def test_failure_debugging_node(state: AgentState) -> dict:
         "current_agent": "test-failure-debugging",
     }
 
-    # Only update the implementation when a Python code
-    # block is returned by the Debugging Agent.
     if "```python" in analysis.lower() or "```py" in analysis.lower():
 
         corrected_code = extract_python_code(analysis)
@@ -225,9 +250,7 @@ async def test_failure_debugging_node(state: AgentState) -> dict:
 
 
 async def code_review_node(state: AgentState) -> dict:
-    """
-    Review generated code using the Code Review Agent.
-    """
+    """Review generated code using the Code Review Agent."""
 
     coding_result = state.get("coding_result", "")
     debugging_result = state.get("debugging_result", "")

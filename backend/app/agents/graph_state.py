@@ -26,6 +26,9 @@ class AgentState(TypedDict, total=False):
     # Actual Docker test execution results
     test_execution_result: dict
 
+    # History of all Docker test execution attempts
+    test_execution_history: list[dict]
+
     # Test failure analysis and correction tracking
     test_failure_analysis: str
     retry_count: int
