@@ -1,12 +1,17 @@
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.api.ai import router as ai_router
+from app.api.executions import router as executions_router
+
 
 app = FastAPI(
     title="DevForge AI",
     description="AI-powered Software Engineering Agent",
     version="0.1.0"
 )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -19,7 +24,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# Register API routers.
 app.include_router(ai_router)
+app.include_router(executions_router)
+
 
 @app.get("/")
 async def root():
@@ -28,6 +37,7 @@ async def root():
         "message": "Software Engineering AI Agent is running",
         "version": "0.1.0"
     }
+
 
 @app.get("/api/health")
 async def health():

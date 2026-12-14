@@ -1,5 +1,7 @@
 
-from typing import TypedDict
+import operator
+
+from typing import Annotated, TypedDict
 
 
 class AgentState(TypedDict, total=False):
@@ -32,6 +34,20 @@ class AgentState(TypedDict, total=False):
     # Test failure analysis and correction tracking
     test_failure_analysis: str
     retry_count: int
+
+    # Individual agent execution metrics
+    coding_execution: dict
+    debugging_execution: dict
+    testing_execution: dict
+    test_failure_debugging_execution: dict
+    code_review_execution: dict
+
+    # Complete history of all agent executions.
+    # LangGraph appends new records instead of replacing old ones.
+    agent_execution_history: Annotated[
+        list[dict],
+        operator.add,
+    ]
 
     # Final consolidated response
     final_response: str

@@ -33,3 +33,6 @@ Thumbs.db
 # Local AI models
 models/*
 !models/.gitkeep
+
+# DevForge AI local database
+backend/data/*
