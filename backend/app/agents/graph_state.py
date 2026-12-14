@@ -19,6 +19,17 @@ class AgentState(TypedDict, total=False):
     testing_result: str
     code_review_result: str
 
+    # Extracted executable Python code
+    source_code: str
+    test_code: str
+
+    # Actual Docker test execution results
+    test_execution_result: dict
+
+    # Test failure analysis and correction tracking
+    test_failure_analysis: str
+    retry_count: int
+
     # Final consolidated response
     final_response: str
 

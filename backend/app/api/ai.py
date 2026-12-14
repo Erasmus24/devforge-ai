@@ -5,6 +5,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.llm_service import generate_ai_response
+from app.services.test_execution_service import (
+    execute_python_tests,
+    TestExecutionResult,
+)
+
 from app.agents.coding_agent import run_coding_agent
 from app.agents.debugging_agent import run_debugging_agent
 from app.agents.testing_agent import run_testing_agent
@@ -23,6 +28,12 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     answer: str
+
+
+class TestExecutionRequest(BaseModel):
+    source_code: str = Field(min_length=1, max_length=50000)
+    test_code: str = Field(min_length=1, max_length=50000)
+    timeout: int = Field(default=30, ge=1, le=60)
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -119,21 +130,45 @@ async def code_review(request: ChatRequest):
             detail="Code Review Agent is currently unavailable. Please try again shortly."
         )
 
+
 @router.post("/workflow/coding", response_model=ChatResponse)
 async def coding_workflow(request: ChatRequest):
     """
     Execute the Coding Agent through LangGraph.
     """
-
     try:
         answer = await run_coding_workflow(request.prompt)
-
         return ChatResponse(answer=answer)
 
     except Exception as error:
         logger.exception("LangGraph coding workflow failed")
-
         raise HTTPException(
             status_code=503,
             detail="The LangGraph coding workflow is currently unavailable."
+        ) from error
+
+
+@router.post(
+    "/execute-tests",
+    response_model=TestExecutionResult,
+)
+async def execute_tests(request: TestExecutionRequest):
+    """
+    Execute Python source code and Pytest tests inside Docker.
+    """
+    try:
+        result = await execute_python_tests(
+            source_code=request.source_code,
+            test_code=request.test_code,
+            timeout=request.timeout,
+        )
+
+        return result
+
+    except Exception as error:
+        logger.exception("Docker test execution endpoint failed")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Test execution could not be completed."
         ) from error
