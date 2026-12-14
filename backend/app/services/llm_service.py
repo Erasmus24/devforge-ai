@@ -7,7 +7,6 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types, errors
 
-
 # Load environment variables from backend/.env
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
@@ -24,23 +23,33 @@ FALLBACK_MODEL = os.getenv(
     "gemini-3.5-flash-lite"
 )
 
-# Errors where switching providers/models may help.
-TRANSIENT_ERRORS = {429, 500, 502, 503, 504}
+SECONDARY_FALLBACK_MODEL = os.getenv(
+    "GEMINI_FALLBACK_MODEL_2",
+    "gemini-3.1-flash-lite"
+)
 
+DEFAULT_SYSTEM_INSTRUCTION = (
+    "You are DevForge AI, an expert software engineering assistant. "
+    "Help developers write, understand, debug, test and improve code. "
+    "Provide accurate, practical and maintainable solutions. "
+    "Explain technical concepts clearly and provide code examples "
+    "when useful."
+)
 
-async def generate_with_model(client, model: str, prompt: str) -> str:
+TRANSIENT_ERRORS = {408, 429, 500, 502, 503, 504}
+
+async def generate_with_model(
+    client,
+    model: str,
+    prompt: str,
+    system_instruction: str
+) -> str:
 
     response = await client.aio.models.generate_content(
         model=model,
         contents=prompt,
         config=types.GenerateContentConfig(
-            system_instruction=(
-                "You are DevForge AI, an expert software engineering assistant. "
-                "Help developers write, understand, debug, test and improve code. "
-                "Provide accurate, practical and maintainable solutions. "
-                "Explain technical concepts clearly and provide code examples "
-                "when useful."
-            ),
+            system_instruction=system_instruction,
             temperature=0.2,
             max_output_tokens=2048,
         ),
@@ -51,8 +60,10 @@ async def generate_with_model(client, model: str, prompt: str) -> str:
 
     return response.text
 
-
-async def generate_ai_response(prompt: str) -> str:
+async def generate_ai_response(
+    prompt: str,
+    system_instruction: str | None = None
+) -> str:
 
     api_key = os.getenv("GEMINI_API_KEY")
 
@@ -61,44 +72,72 @@ async def generate_ai_response(prompt: str) -> str:
 
     client = genai.Client(api_key=api_key)
 
-    try:
-        logger.info("Generating response using primary model: %s", PRIMARY_MODEL)
+    instruction = (
+        system_instruction or DEFAULT_SYSTEM_INSTRUCTION
+    )
 
-        answer = await generate_with_model(
-            client,
-            PRIMARY_MODEL,
-            prompt
-        )
+    models = [
+        PRIMARY_MODEL,
+        FALLBACK_MODEL,
+        SECONDARY_FALLBACK_MODEL,
+    ]
 
-        logger.info("Primary model generated a response successfully.")
+    last_error = None
 
-        return answer
+    for index, model in enumerate(models):
 
-    except errors.APIError as error:
+        try:
+            logger.info(
+                "Attempting Gemini model: %s",
+                model
+            )
 
-        if error.code not in TRANSIENT_ERRORS:
-            logger.exception("Primary Gemini model failed with a non-transient error.")
+            answer = await generate_with_model(
+                client,
+                model,
+                prompt,
+                instruction
+            )
+
+            logger.info(
+                "Model %s generated a response successfully.",
+                model
+            )
+
+            return answer
+
+        except errors.APIError as error:
+
+            last_error = error
+
+            if error.code not in TRANSIENT_ERRORS:
+                logger.exception(
+                    "Model %s failed with a non-transient error.",
+                    model
+                )
+                raise
+
+            if index < len(models) - 1:
+                logger.warning(
+                    "Model %s returned HTTP %s. "
+                    "Trying next model: %s",
+                    model,
+                    error.code,
+                    models[index + 1]
+                )
+            else:
+                logger.error(
+                    "All configured Gemini models failed."
+                )
+
+        except Exception:
+            logger.exception(
+                "Unexpected error while using model %s.",
+                model
+            )
             raise
 
-        logger.warning(
-            "Primary model %s returned HTTP %s. Trying fallback model %s.",
-            PRIMARY_MODEL,
-            error.code,
-            FALLBACK_MODEL
-        )
+    if last_error:
+        raise last_error
 
-    # Attempt fallback after a transient primary-model failure.
-    try:
-        answer = await generate_with_model(
-            client,
-            FALLBACK_MODEL,
-            prompt
-        )
-
-        logger.info("Fallback model generated a response successfully.")
-
-        return answer
-
-    except Exception:
-        logger.exception("Both primary and fallback generation attempts failed.")
-        raise
+    raise RuntimeError("No Gemini models were available.")

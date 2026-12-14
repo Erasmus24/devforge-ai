@@ -12,10 +12,13 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+type AgentMode = "general" | "coding" | "debugging" | "testing";
+
 type Message = {
   id: number;
   role: "user" | "assistant";
   content: string;
+  agent?: AgentMode;
 };
 
 type ChatResponse = {
@@ -30,21 +33,27 @@ const starterPrompts = [
     icon: "⌘",
     title: "Explain code",
     prompt: "Explain how React hooks work, with practical examples.",
+    agent: "coding" as AgentMode,
   },
   {
     icon: "⌕",
     title: "Debug an issue",
-    prompt: "Help me debug a Python function that is returning the wrong result.",
+    prompt:
+      "Help me debug a Python function that is returning the wrong result. Explain the likely root cause and show me how to fix it.",
+    agent: "debugging" as AgentMode,
   },
   {
     icon: "◇",
     title: "Write tests",
-    prompt: "Show me how to write unit tests for a FastAPI endpoint using Pytest.",
+    prompt:
+      "Write Pytest unit tests for a Python function. Include normal cases, boundary conditions, invalid inputs and edge cases. Explain each test.",
+    agent: "testing" as AgentMode,
   },
   {
     icon: "⚡",
     title: "Design a system",
     prompt: "Design a scalable architecture for an AI-powered SaaS application.",
+    agent: "general" as AgentMode,
   },
 ];
 
@@ -55,11 +64,43 @@ const capabilities = [
   ["◎", "Code review"],
 ];
 
+const agentDetails: Record<
+  AgentMode,
+  { name: string; description: string; placeholder: string }
+> = {
+  general: {
+    name: "General AI",
+    description: "General assistance",
+    placeholder:
+      "Ask DevForge AI anything about software engineering...",
+  },
+  coding: {
+    name: "Coding Agent",
+    description: "Software engineering",
+    placeholder:
+      "Ask the Coding Agent to write, explain or improve code...",
+  },
+  debugging: {
+    name: "Debugging Agent",
+    description: "Error analysis and troubleshooting",
+    placeholder:
+      "Paste your code, error message or stack trace for analysis...",
+  },
+  testing: {
+    name: "Testing Agent",
+    description: "Automated testing and quality assurance",
+    placeholder:
+      "Paste your code and ask the Testing Agent to generate or improve tests...",
+  },
+};
+
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [selectedAgent, setSelectedAgent] =
+    useState<AgentMode>("general");
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -79,10 +120,22 @@ export default function Home() {
 
     if (!userPrompt || isLoading) return;
 
+    const activeAgent = selectedAgent;
+
+    const endpoints: Record<AgentMode, string> = {
+      general: "/api/ai/chat",
+      coding: "/api/ai/coding",
+      debugging: "/api/ai/debugging",
+      testing: "/api/ai/testing",
+    };
+
+    const endpoint = endpoints[activeAgent];
+
     const userMessage: Message = {
       id: Date.now(),
       role: "user",
       content: userPrompt,
+      agent: activeAgent,
     };
 
     setMessages((previous) => [...previous, userMessage]);
@@ -91,7 +144,7 @@ export default function Home() {
     setIsLoading(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/ai/chat`, {
+      const response = await fetch(`${API_URL}${endpoint}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -120,6 +173,7 @@ export default function Home() {
         id: Date.now() + 1,
         role: "assistant",
         content: result.answer,
+        agent: activeAgent,
       };
 
       setMessages((previous) => [
@@ -152,11 +206,16 @@ export default function Home() {
     setMessages([]);
     setPrompt("");
     setError("");
+    setSelectedAgent("general");
     textareaRef.current?.focus();
   }
 
-  function useStarterPrompt(value: string) {
+  function useStarterPrompt(
+    value: string,
+    agent: AgentMode
+  ) {
     setPrompt(value);
+    setSelectedAgent(agent);
     textareaRef.current?.focus();
   }
 
@@ -267,7 +326,6 @@ export default function Home() {
                 <h2 className="max-w-2xl text-3xl font-semibold leading-tight tracking-tight md:text-5xl">
                   Build better software.
 
-                  {/* TYPING EFFECT */}
                   <span className="typing-text block text-slate-500">
                     Think, code and debug with AI.
                   </span>
@@ -284,7 +342,9 @@ export default function Home() {
                   {starterPrompts.map((item) => (
                     <button
                       key={item.title}
-                      onClick={() => useStarterPrompt(item.prompt)}
+                      onClick={() =>
+                        useStarterPrompt(item.prompt, item.agent)
+                      }
                       className="glow-interactive group rounded-xl border border-white/10 bg-white/[0.025] p-4 text-left transition hover:border-cyan-400/40 hover:bg-cyan-400/[0.05]"
                     >
                       <span className="text-xl text-cyan-400 transition group-hover:text-cyan-200">
@@ -297,6 +357,10 @@ export default function Home() {
 
                       <p className="mt-1 text-xs leading-5 text-slate-500 group-hover:text-slate-400">
                         {item.prompt}
+                      </p>
+
+                      <p className="mt-2 text-[10px] uppercase tracking-wider text-cyan-500/70">
+                        {agentDetails[item.agent].name}
                       </p>
                     </button>
                   ))}
@@ -324,7 +388,7 @@ export default function Home() {
                     <div className="min-w-0 flex-1 pt-1">
                       <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
                         {message.role === "assistant"
-                          ? "DevForge AI"
+                          ? agentDetails[message.agent || "general"].name
                           : "You"}
                       </p>
 
@@ -356,7 +420,7 @@ export default function Home() {
 
                     <div className="pt-2">
                       <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                        DevForge AI is thinking
+                        {agentDetails[selectedAgent].name} is working
                       </p>
 
                       <div className="flex gap-1.5">
@@ -412,12 +476,53 @@ export default function Home() {
               onSubmit={handleSubmit}
               className="rounded-2xl border border-white/10 bg-[#111722] p-3 shadow-2xl shadow-black/20 transition focus-within:border-cyan-400/40 focus-within:shadow-cyan-950/20"
             >
+
+              {/* AGENT SELECTOR */}
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/5 px-2 pb-3">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+                    Active AI agent
+                  </p>
+
+                  <p className="mt-1 text-xs text-cyan-400">
+                    {agentDetails[selectedAgent].name} ·{" "}
+                    {agentDetails[selectedAgent].description}
+                  </p>
+                </div>
+
+                <select
+                  value={selectedAgent}
+                  onChange={(event) =>
+                    setSelectedAgent(event.target.value as AgentMode)
+                  }
+                  disabled={isLoading}
+                  aria-label="Select AI agent"
+                  className="glow-interactive rounded-lg border border-cyan-400/20 bg-[#080b12] px-3 py-2 text-xs font-medium text-cyan-300 outline-none hover:border-cyan-400/50 disabled:opacity-50"
+                >
+                  <option value="general">
+                    General AI
+                  </option>
+
+                  <option value="coding">
+                    Coding Agent
+                  </option>
+
+                  <option value="debugging">
+                    Debugging Agent
+                  </option>
+
+                  <option value="testing">
+                    Testing Agent
+                  </option>
+                </select>
+              </div>
+
               <textarea
                 ref={textareaRef}
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask DevForge AI anything about software engineering..."
+                placeholder={agentDetails[selectedAgent].placeholder}
                 rows={2}
                 maxLength={12000}
                 disabled={isLoading}

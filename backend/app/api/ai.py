@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 from app.services.llm_service import generate_ai_response
 
+from app.agents.coding_agent import run_coding_agent
+from app.agents.debugging_agent import run_debugging_agent
+from app.agents.testing_agent import run_testing_agent
+
+
 router = APIRouter(prefix="/api/ai", tags=["AI"])
 
 logger = logging.getLogger(__name__)
@@ -27,8 +32,8 @@ async def chat(request: ChatRequest):
 
         return ChatResponse(answer=answer)
 
-    except ValueError as error:
-        logger.error("Configuration error: %s", error)
+    except ValueError:
+        logger.exception("General AI configuration error")
 
         raise HTTPException(
             status_code=503,
@@ -36,9 +41,84 @@ async def chat(request: ChatRequest):
         )
 
     except Exception:
-        logger.exception("AI generation failed")
+        logger.exception("General AI generation failed")
 
         raise HTTPException(
             status_code=503,
             detail="AI providers are currently unavailable. Please try again shortly."
+        )
+
+
+@router.post("/coding", response_model=ChatResponse)
+async def coding(request: ChatRequest):
+
+    try:
+        answer = await run_coding_agent(request.prompt)
+
+        return ChatResponse(answer=answer)
+
+    except ValueError:
+        logger.exception("Coding agent configuration error")
+
+        raise HTTPException(
+            status_code=503,
+            detail="AI service configuration is incomplete."
+        )
+
+    except Exception:
+        logger.exception("Coding agent execution failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Coding Agent is currently unavailable. Please try again shortly."
+        )
+
+
+@router.post("/debugging", response_model=ChatResponse)
+async def debugging(request: ChatRequest):
+
+    try:
+        answer = await run_debugging_agent(request.prompt)
+
+        return ChatResponse(answer=answer)
+
+    except ValueError:
+        logger.exception("Debugging agent configuration error")
+
+        raise HTTPException(
+            status_code=503,
+            detail="AI service configuration is incomplete."
+        )
+
+    except Exception:
+        logger.exception("Debugging agent execution failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Debugging Agent is currently unavailable. Please try again shortly."
+        )
+
+
+@router.post("/testing", response_model=ChatResponse)
+async def testing(request: ChatRequest):
+
+    try:
+        answer = await run_testing_agent(request.prompt)
+
+        return ChatResponse(answer=answer)
+
+    except ValueError:
+        logger.exception("Testing agent configuration error")
+
+        raise HTTPException(
+            status_code=503,
+            detail="AI service configuration is incomplete."
+        )
+
+    except Exception:
+        logger.exception("Testing agent execution failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Testing Agent is currently unavailable. Please try again shortly."
         )
