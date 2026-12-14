@@ -9,6 +9,7 @@ from app.agents.coding_agent import run_coding_agent
 from app.agents.debugging_agent import run_debugging_agent
 from app.agents.testing_agent import run_testing_agent
 from app.agents.code_review_agent import run_code_review_agent
+from app.agents.graph_service import run_coding_workflow
 
 
 router = APIRouter(prefix="/api/ai", tags=["AI"])
@@ -117,3 +118,22 @@ async def code_review(request: ChatRequest):
             status_code=503,
             detail="Code Review Agent is currently unavailable. Please try again shortly."
         )
+
+@router.post("/workflow/coding", response_model=ChatResponse)
+async def coding_workflow(request: ChatRequest):
+    """
+    Execute the Coding Agent through LangGraph.
+    """
+
+    try:
+        answer = await run_coding_workflow(request.prompt)
+
+        return ChatResponse(answer=answer)
+
+    except Exception as error:
+        logger.exception("LangGraph coding workflow failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="The LangGraph coding workflow is currently unavailable."
+        ) from error
