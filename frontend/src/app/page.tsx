@@ -12,7 +12,12 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-type AgentMode = "general" | "coding" | "debugging" | "testing";
+type AgentMode =
+  | "general"
+  | "coding"
+  | "debugging"
+  | "testing"
+  | "code-review";
 
 type Message = {
   id: number;
@@ -48,6 +53,13 @@ const starterPrompts = [
     prompt:
       "Write Pytest unit tests for a Python function. Include normal cases, boundary conditions, invalid inputs and edge cases. Explain each test.",
     agent: "testing" as AgentMode,
+  },
+  {
+    icon: "◎",
+    title: "Review code",
+    prompt:
+      "Review the following code for security vulnerabilities, bugs, performance problems and maintainability. Classify findings by severity and suggest improvements:\n\nPaste your code here.",
+    agent: "code-review" as AgentMode,
   },
   {
     icon: "⚡",
@@ -92,6 +104,20 @@ const agentDetails: Record<
     placeholder:
       "Paste your code and ask the Testing Agent to generate or improve tests...",
   },
+  "code-review": {
+    name: "Code Review Agent",
+    description: "Code quality, security and performance analysis",
+    placeholder:
+      "Paste your code and ask the Code Review Agent to inspect it...",
+  },
+};
+
+const endpoints: Record<AgentMode, string> = {
+  general: "/api/ai/chat",
+  coding: "/api/ai/coding",
+  debugging: "/api/ai/debugging",
+  testing: "/api/ai/testing",
+  "code-review": "/api/ai/code-review",
 };
 
 export default function Home() {
@@ -121,14 +147,6 @@ export default function Home() {
     if (!userPrompt || isLoading) return;
 
     const activeAgent = selectedAgent;
-
-    const endpoints: Record<AgentMode, string> = {
-      general: "/api/ai/chat",
-      coding: "/api/ai/coding",
-      debugging: "/api/ai/debugging",
-      testing: "/api/ai/testing",
-    };
-
     const endpoint = endpoints[activeAgent];
 
     const userMessage: Message = {
@@ -334,7 +352,7 @@ export default function Home() {
                 <p className="mt-5 max-w-xl text-sm leading-7 text-slate-400">
                   Your AI software engineering assistant.
                   Ask questions, troubleshoot bugs, generate code,
-                  write tests and explore system architecture.
+                  write tests, review code and explore system architecture.
                 </p>
 
                 {/* STARTER PROMPTS */}
@@ -513,6 +531,10 @@ export default function Home() {
 
                   <option value="testing">
                     Testing Agent
+                  </option>
+
+                  <option value="code-review">
+                    Code Review Agent
                   </option>
                 </select>
               </div>
