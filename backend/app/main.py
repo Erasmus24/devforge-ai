@@ -4,6 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.ai import router as ai_router
 from app.api.executions import router as executions_router
+from app.api.evaluation import router as evaluation_router
+from app.evaluation.store import initialize_evaluation_database
 
 
 app = FastAPI(
@@ -11,6 +13,10 @@ app = FastAPI(
     description="AI-powered Software Engineering Agent",
     version="0.1.0"
 )
+
+@app.on_event("startup")
+async def startup_event():
+    initialize_evaluation_database()
 
 
 app.add_middleware(
@@ -28,6 +34,7 @@ app.add_middleware(
 # Register API routers.
 app.include_router(ai_router)
 app.include_router(executions_router)
+app.include_router(evaluation_router)
 
 
 @app.get("/")
