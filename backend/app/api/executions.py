@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.services.execution_store import (
     get_workflow_execution,
     list_workflow_executions,
+    get_execution_analytics,
 )
 
 router = APIRouter(
@@ -32,6 +33,15 @@ async def get_execution_history(
         "offset": offset,
         "executions": executions,
     }
+
+
+@router.get("/analytics")
+async def get_execution_analytics_endpoint():
+    """
+    Retrieve aggregate workflow performance analytics.
+    """
+
+    return get_execution_analytics()
 
 
 @router.get("/{workflow_id}")

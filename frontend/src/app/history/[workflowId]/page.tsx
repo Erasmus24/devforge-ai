@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 
 const API_URL =
@@ -44,7 +44,7 @@ type WorkflowDetail = {
   test_executions: TestExecution[];
 };
 
-export default function WorkflowDetailPage() {
+function WorkflowDetailContent() {
   const params = useParams<{ workflowId: string }>();
   const workflowId = params.workflowId;
 
@@ -411,5 +411,19 @@ function StatusBadge({ status }: { status: string }) {
     >
       {status}
     </span>
+  );
+}
+
+export default function WorkflowDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-[#080b12] text-slate-400">
+          Loading workflow execution...
+        </main>
+      }
+    >
+      <WorkflowDetailContent />
+    </Suspense>
   );
 }

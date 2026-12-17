@@ -341,3 +341,112 @@ def list_workflow_executions(
 
     finally:
         connection.close()
+
+
+def get_execution_analytics() -> dict[str, Any]:
+    """
+    Calculate aggregate workflow, agent, and test analytics
+    across all persisted executions.
+    """
+
+    connection = get_database_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        # Overall workflow statistics.
+        cursor.execute("""
+            SELECT
+                COUNT(*) AS total_workflows,
+                SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END)
+                    AS successful_workflows,
+                SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END)
+                    AS failed_workflows,
+                AVG(total_duration_seconds) AS average_duration_seconds,
+                SUM(retry_count) AS total_retries,
+                AVG(retry_count) AS average_retries
+            FROM workflow_executions
+        """)
+
+        workflow_row = dict(cursor.fetchone())
+
+        # Individual agent performance.
+        cursor.execute("""
+            SELECT
+                agent,
+                COUNT(*) AS total_executions,
+                SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END)
+                    AS successful_executions,
+                SUM(CASE WHEN status = 'failure' THEN 1 ELSE 0 END)
+                    AS failed_executions,
+                AVG(duration_seconds) AS average_duration_seconds
+            FROM agent_executions
+            GROUP BY agent
+            ORDER BY agent ASC
+        """)
+
+        agent_rows = [
+            dict(row)
+            for row in cursor.fetchall()
+        ]
+
+        # Docker test execution statistics.
+        cursor.execute("""
+            SELECT
+                COUNT(*) AS total_test_attempts,
+                SUM(success) AS successful_test_attempts,
+                SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END)
+                    AS failed_test_attempts,
+                SUM(timed_out) AS timed_out_attempts
+            FROM test_executions
+        """)
+
+        test_row = dict(cursor.fetchone())
+
+        # Convert nullable aggregate values to safe defaults.
+        total_workflows = workflow_row["total_workflows"] or 0
+        successful_workflows = workflow_row["successful_workflows"] or 0
+        failed_workflows = workflow_row["failed_workflows"] or 0
+
+        total_test_attempts = test_row["total_test_attempts"] or 0
+        successful_test_attempts = test_row["successful_test_attempts"] or 0
+
+        for agent in agent_rows:
+            total = agent["total_executions"] or 0
+            successful = agent["successful_executions"] or 0
+
+            agent["success_rate"] = (
+                round(successful / total * 100, 2)
+                if total else 0
+            )
+
+        return {
+            "workflows": {
+                "total": total_workflows,
+                "successful": successful_workflows,
+                "failed": failed_workflows,
+                "success_rate": round(
+                    successful_workflows / total_workflows * 100, 2
+                ) if total_workflows else 0,
+                "average_duration_seconds": round(
+                    workflow_row["average_duration_seconds"] or 0, 2
+                ),
+                "total_retries": workflow_row["total_retries"] or 0,
+                "average_retries": round(
+                    workflow_row["average_retries"] or 0, 2
+                ),
+            },
+            "agents": agent_rows,
+            "tests": {
+                "total_attempts": total_test_attempts,
+                "successful_attempts": successful_test_attempts,
+                "failed_attempts": test_row["failed_test_attempts"] or 0,
+                "timed_out_attempts": test_row["timed_out_attempts"] or 0,
+                "pass_rate": round(
+                    successful_test_attempts / total_test_attempts * 100, 2
+                ) if total_test_attempts else 0,
+            },
+        }
+
+    finally:
+        connection.close()
