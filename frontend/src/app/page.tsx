@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -119,6 +120,27 @@ const endpoints: Record<AgentMode, string> = {
   testing: "/api/ai/testing",
   "code-review": "/api/ai/code-review",
 };
+
+const navigationLinks = [
+  {
+    href: "/history",
+    icon: "◷",
+    label: "Workflow History",
+    description: "Previous agent workflows",
+  },
+  {
+    href: "/analytics",
+    icon: "▥",
+    label: "Performance Analytics",
+    description: "Execution metrics and insights",
+  },
+  {
+    href: "/evaluation",
+    icon: "◎",
+    label: "Evaluation Dashboard",
+    description: "Agent quality and evaluation results",
+  },
+];
 
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -269,8 +291,35 @@ export default function Home() {
           New conversation
         </button>
 
+        {/* WORKSPACE NAVIGATION */}
+        <div className="mt-9">
+          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+            Workspace
+          </p>
+
+          <div className="mb-2 flex items-center gap-3 rounded-lg border border-cyan-400/20 bg-cyan-400/[0.07] px-3 py-3 text-sm text-cyan-300">
+            <span className="text-base">⌘</span>
+            <span>AI Workspace</span>
+            <span className="ml-auto h-1.5 w-1.5 rounded-full bg-cyan-400" />
+          </div>
+
+          {navigationLinks.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              title={item.description}
+              className="glow-interactive mb-2 flex items-center gap-3 rounded-lg border border-transparent px-3 py-3 text-sm text-slate-400 transition hover:border-cyan-400/20 hover:bg-white/5 hover:text-cyan-300"
+            >
+              <span className="text-base text-cyan-400">
+                {item.icon}
+              </span>
+              {item.label}
+            </Link>
+          ))}
+        </div>
+
         {/* CAPABILITIES */}
-        <div className="mt-10">
+        <div className="mt-8">
           <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
             AI capabilities
           </p>
@@ -340,7 +389,6 @@ export default function Home() {
                   DEVFORGE AI / ENGINEERING INTELLIGENCE
                 </p>
 
-                {/* MAIN HEADING */}
                 <h2 className="max-w-2xl text-3xl font-semibold leading-tight tracking-tight md:text-5xl">
                   Build better software.
 
@@ -517,25 +565,11 @@ export default function Home() {
                   aria-label="Select AI agent"
                   className="glow-interactive rounded-lg border border-cyan-400/20 bg-[#080b12] px-3 py-2 text-xs font-medium text-cyan-300 outline-none hover:border-cyan-400/50 disabled:opacity-50"
                 >
-                  <option value="general">
-                    General AI
-                  </option>
-
-                  <option value="coding">
-                    Coding Agent
-                  </option>
-
-                  <option value="debugging">
-                    Debugging Agent
-                  </option>
-
-                  <option value="testing">
-                    Testing Agent
-                  </option>
-
-                  <option value="code-review">
-                    Code Review Agent
-                  </option>
+                  <option value="general">General AI</option>
+                  <option value="coding">Coding Agent</option>
+                  <option value="debugging">Debugging Agent</option>
+                  <option value="testing">Testing Agent</option>
+                  <option value="code-review">Code Review Agent</option>
                 </select>
               </div>
 

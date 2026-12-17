@@ -1,0 +1,708 @@
+
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+type EvaluationResult = {
+  id?: number;
+  case_id: string;
+  agent: string;
+  score: number;
+  passed: boolean;
+  matched_behaviors: string[];
+  missing_behaviors: string[];
+  generated_response: string;
+  created_at?: string;
+};
+
+type EvaluationAnalytics = {
+  agent: string;
+  total_evaluations: number;
+  passed_evaluations: number;
+  failed_evaluations: number;
+  pass_rate: number;
+  average_score: number;
+};
+
+type EvaluationRun = {
+  agent: string;
+  total_cases: number;
+  passed_cases: number;
+  failed_cases: number;
+  average_score: number;
+  results: EvaluationResult[];
+};
+
+type HistoryResponse = {
+  total_returned: number;
+  limit: number;
+  offset: number;
+  results: EvaluationResult[];
+};
+
+const navigationLinks = [
+  { href: "/", label: "AI Workspace", icon: "⌘" },
+  { href: "/history", label: "Workflow History", icon: "◷" },
+  { href: "/analytics", label: "Performance Analytics", icon: "▥" },
+  { href: "/evaluation", label: "Evaluation Dashboard", icon: "◎" },
+];
+
+function formatDate(value?: string) {
+  if (!value) return "Date unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Date unavailable";
+  }
+
+  return date.toLocaleString();
+}
+
+function MetricCard({
+  title,
+  value,
+  description,
+  icon,
+}: {
+  title: string;
+  value: string;
+  description: string;
+  icon: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0b0f18] p-5 transition hover:border-cyan-400/30">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-400">{title}</p>
+
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/20 bg-cyan-400/10 text-lg text-cyan-300">
+          {icon}
+        </span>
+      </div>
+
+      <p className="mt-5 text-3xl font-semibold tracking-tight text-slate-100">
+        {value}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        {description}
+      </p>
+    </div>
+  );
+}
+
+function ScoreBar({ score }: { score: number }) {
+  const safeScore = Math.min(100, Math.max(0, score));
+
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+      <div
+        className={`h-full rounded-full transition-all duration-500 ${
+          safeScore >= 80 ? "bg-cyan-400" : "bg-amber-400"
+        }`}
+        style={{ width: `${safeScore}%` }}
+      />
+    </div>
+  );
+}
+
+function EvaluationCard({
+  result,
+}: {
+  result: EvaluationResult;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article className="rounded-2xl border border-white/10 bg-[#0b0f18] p-5 transition hover:border-cyan-400/20">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-medium text-slate-100">
+              {result.case_id}
+            </h3>
+
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-400">
+              {result.agent}
+            </span>
+          </div>
+
+          <p className="mt-2 text-xs text-slate-500">
+            {formatDate(result.created_at)}
+          </p>
+        </div>
+
+        <div
+          className={`rounded-full border px-3 py-1.5 text-xs font-medium ${
+            result.passed
+              ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
+              : "border-red-400/20 bg-red-400/10 text-red-300"
+          }`}
+        >
+          {result.passed ? "PASSED" : "FAILED"}
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs text-slate-400">
+            Evaluation score
+          </span>
+
+          <span
+            className={`text-sm font-semibold ${
+              result.passed ? "text-cyan-300" : "text-amber-300"
+            }`}
+          >
+            {result.score.toFixed(2)}%
+          </span>
+        </div>
+
+        <ScoreBar score={result.score} />
+      </div>
+
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <div className="rounded-xl border border-emerald-400/10 bg-emerald-400/[0.04] p-3">
+          <p className="text-xs text-slate-500">
+            Matched behaviors
+          </p>
+
+          <p className="mt-1 text-lg font-semibold text-emerald-300">
+            {result.matched_behaviors.length}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-red-400/10 bg-red-400/[0.04] p-3">
+          <p className="text-xs text-slate-500">
+            Missing behaviors
+          </p>
+
+          <p className="mt-1 text-lg font-semibold text-red-300">
+            {result.missing_behaviors.length}
+          </p>
+        </div>
+      </div>
+
+      <button
+        onClick={() => setExpanded((previous) => !previous)}
+        className="mt-5 text-xs font-medium text-cyan-400 transition hover:text-cyan-200"
+      >
+        {expanded ? "Hide evaluation details ↑" : "View evaluation details ↓"}
+      </button>
+
+      {expanded && (
+        <div className="mt-4 space-y-5 border-t border-white/10 pt-4">
+          <div>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              Matched behaviors
+            </p>
+
+            {result.matched_behaviors.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {result.matched_behaviors.map((behavior, index) => (
+                  <span
+                    key={`${behavior}-${index}`}
+                    className="rounded-lg border border-emerald-400/20 bg-emerald-400/5 px-2 py-1 text-xs text-emerald-200"
+                  >
+                    ✓ {behavior}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                No behaviors matched.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-red-300">
+              Missing behaviors
+            </p>
+
+            {result.missing_behaviors.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {result.missing_behaviors.map((behavior, index) => (
+                  <span
+                    key={`${behavior}-${index}`}
+                    className="rounded-lg border border-red-400/20 bg-red-400/5 px-2 py-1 text-xs text-red-200"
+                  >
+                    ✕ {behavior}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                No missing behaviors.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Generated response
+            </p>
+
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-[#080b12] p-4 text-xs leading-6 text-slate-300">
+              {result.generated_response}
+            </pre>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export default function EvaluationDashboard() {
+  const [analytics, setAnalytics] =
+    useState<EvaluationAnalytics | null>(null);
+
+  const [results, setResults] = useState<EvaluationResult[]>([]);
+  const [latestRun, setLatestRun] = useState<EvaluationRun | null>(null);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRunning, setIsRunning] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadDashboard = useCallback(async () => {
+    const [analyticsResponse, historyResponse] = await Promise.all([
+      fetch(`${API_URL}/api/evaluation/analytics`),
+      fetch(`${API_URL}/api/evaluation/history?limit=20&offset=0`),
+    ]);
+
+    if (!analyticsResponse.ok || !historyResponse.ok) {
+      throw new Error("Unable to load evaluation dashboard data.");
+    }
+
+    const analyticsData =
+      (await analyticsResponse.json()) as EvaluationAnalytics;
+
+    const historyData =
+      (await historyResponse.json()) as HistoryResponse;
+
+    setAnalytics(analyticsData);
+    setResults(historyData.results || []);
+  }, []);
+
+  useEffect(() => {
+    async function initialize() {
+      try {
+        await loadDashboard();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load evaluation data."
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    }
+
+    initialize();
+  }, [loadDashboard]);
+
+  async function runEvaluation() {
+    if (isRunning) return;
+
+    setIsRunning(true);
+    setError("");
+    setLatestRun(null);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/evaluation/coding`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || "The evaluation could not be completed."
+        );
+      }
+
+      setLatestRun(data as EvaluationRun);
+
+      await loadDashboard();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An unexpected error occurred."
+      );
+    } finally {
+      setIsRunning(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#080b12] text-slate-100">
+      {/* HEADER */}
+      <header className="border-b border-white/10 bg-[#0b0f18]">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-5 py-5 md:px-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-400/20 bg-cyan-400/10 text-xl text-cyan-300">
+              ⚡
+            </div>
+
+            <div>
+              <h1 className="glow-logo font-semibold tracking-wide">
+                DevForge AI
+              </h1>
+
+              <p className="text-xs text-slate-500">
+                Agent Evaluation Dashboard
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-3 py-1.5 text-xs text-emerald-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            Evaluation service
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-7xl px-5 py-8 md:px-8">
+        {/* NAVIGATION */}
+        <nav className="mb-9 flex flex-wrap gap-2">
+          {navigationLinks.map((item) => {
+            const active = item.href === "/evaluation";
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`rounded-lg border px-3 py-2 text-xs transition ${
+                  active
+                    ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-300"
+                    : "border-white/10 text-slate-400 hover:border-cyan-400/30 hover:text-cyan-300"
+                }`}
+              >
+                <span className="mr-2">{item.icon}</span>
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* PAGE TITLE */}
+        <section className="mb-8 flex flex-col justify-between gap-5 md:flex-row md:items-end">
+          <div>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+              QUALITY ASSURANCE / AI OBSERVABILITY
+            </p>
+
+            <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
+              Agent Evaluation
+            </h2>
+
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+              Measure AI agent response quality against expected
+              behaviors. Track evaluation scores, identify missing
+              behaviors and monitor agent performance.
+            </p>
+          </div>
+
+          <button
+            onClick={runEvaluation}
+            disabled={isRunning || isLoading}
+            className="glow-interactive flex shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isRunning ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-950/30 border-t-slate-950" />
+                Running evaluations...
+              </>
+            ) : (
+              <>
+                <span>▶</span>
+                Run coding evaluation
+              </>
+            )}
+          </button>
+        </section>
+
+        {/* ERROR */}
+        {error && (
+          <div className="mb-6 rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-sm text-red-300">
+            <p className="font-medium">Dashboard error</p>
+            <p className="mt-1 text-red-200/70">{error}</p>
+
+            <button
+              onClick={() => {
+                setError("");
+                setIsLoading(true);
+
+                loadDashboard()
+                  .catch((err) => {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Unable to refresh dashboard."
+                    );
+                  })
+                  .finally(() => setIsLoading(false));
+              }}
+              className="mt-3 text-xs underline underline-offset-4"
+            >
+              Retry loading dashboard
+            </button>
+          </div>
+        )}
+
+        {/* LATEST RUN SUMMARY */}
+        {latestRun && (
+          <section className="mb-8 rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.04] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                  Latest evaluation run completed
+                </p>
+
+                <h3 className="mt-2 text-lg font-semibold text-slate-100">
+                  Coding Agent results
+                </h3>
+              </div>
+
+              <span className="rounded-full border border-cyan-400/20 bg-cyan-400/10 px-3 py-1.5 text-xs text-cyan-300">
+                {latestRun.total_cases} cases evaluated
+              </span>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div>
+                <p className="text-xs text-slate-500">Average score</p>
+                <p className="mt-1 text-2xl font-semibold text-cyan-300">
+                  {latestRun.average_score.toFixed(2)}%
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-500">Passed</p>
+                <p className="mt-1 text-2xl font-semibold text-emerald-300">
+                  {latestRun.passed_cases}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-500">Failed</p>
+                <p className="mt-1 text-2xl font-semibold text-red-300">
+                  {latestRun.failed_cases}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-500">Pass rate</p>
+                <p className="mt-1 text-2xl font-semibold text-slate-100">
+                  {latestRun.total_cases
+                    ? (
+                        (latestRun.passed_cases /
+                          latestRun.total_cases) *
+                        100
+                      ).toFixed(2)
+                    : "0.00"}
+                  %
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* METRICS */}
+        <section>
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-200">
+              Evaluation overview
+            </h3>
+
+            <span className="text-xs text-slate-500">
+              All agents
+            </span>
+          </div>
+
+          {isLoading ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {[1, 2, 3, 4].map((item) => (
+                <div
+                  key={item}
+                  className="h-36 animate-pulse rounded-2xl border border-white/10 bg-[#0b0f18]"
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <MetricCard
+                title="Total evaluations"
+                value={String(analytics?.total_evaluations ?? 0)}
+                description="Individual evaluation cases"
+                icon="◎"
+              />
+
+              <MetricCard
+                title="Pass rate"
+                value={`${(analytics?.pass_rate ?? 0).toFixed(2)}%`}
+                description="Evaluations meeting the threshold"
+                icon="✓"
+              />
+
+              <MetricCard
+                title="Average score"
+                value={`${(analytics?.average_score ?? 0).toFixed(2)}%`}
+                description="Average behavior-marker score"
+                icon="◈"
+              />
+
+              <MetricCard
+                title="Failed evaluations"
+                value={String(analytics?.failed_evaluations ?? 0)}
+                description="Cases below the pass threshold"
+                icon="!"
+              />
+            </div>
+          )}
+        </section>
+
+        {/* PASS RATE BREAKDOWN */}
+        {!isLoading && analytics && (
+          <section className="mt-8 rounded-2xl border border-white/10 bg-[#0b0f18] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-slate-100">
+                  Evaluation outcomes
+                </h3>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Passed and failed evaluation cases
+                </p>
+              </div>
+
+              <p className="text-sm font-semibold text-cyan-300">
+                {analytics.total_evaluations} total
+              </p>
+            </div>
+
+            <div className="mt-5 flex h-3 overflow-hidden rounded-full bg-white/10">
+              {analytics.total_evaluations > 0 && (
+                <>
+                  <div
+                    className="bg-emerald-400 transition-all"
+                    style={{
+                      width: `${analytics.pass_rate}%`,
+                    }}
+                  />
+
+                  <div
+                    className="bg-red-400 transition-all"
+                    style={{
+                      width: `${100 - analytics.pass_rate}%`,
+                    }}
+                  />
+                </>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-6 text-xs">
+              <div className="flex items-center gap-2 text-slate-400">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                Passed: {analytics.passed_evaluations}
+              </div>
+
+              <div className="flex items-center gap-2 text-slate-400">
+                <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
+                Failed: {analytics.failed_evaluations}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* EVALUATION HISTORY */}
+        <section className="mt-10">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-semibold text-slate-100">
+                Evaluation history
+              </h3>
+
+              <p className="mt-1 text-xs text-slate-500">
+                Recent agent evaluation results
+              </p>
+            </div>
+
+            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-400">
+              {results.length} results loaded
+            </span>
+          </div>
+
+          {isLoading ? (
+            <div className="rounded-2xl border border-white/10 bg-[#0b0f18] p-8 text-center text-sm text-slate-500">
+              Loading evaluation history...
+            </div>
+          ) : results.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#0b0f18] px-6 py-14 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/20 bg-cyan-400/10 text-2xl text-cyan-300">
+                ◎
+              </div>
+
+              <h4 className="mt-5 font-medium text-slate-200">
+                No evaluations yet
+              </h4>
+
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
+                Run your first Coding Agent evaluation to generate
+                results and start tracking agent quality.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {results.map((result, index) => (
+                <EvaluationCard
+                  key={result.id ?? `${result.case_id}-${result.created_at ?? index}`}
+                  result={result}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* SCORING INFORMATION */}
+        <section className="mt-8 rounded-xl border border-white/10 bg-white/[0.02] p-5">
+          <div className="flex items-start gap-3">
+            <span className="text-lg text-cyan-400">ⓘ</span>
+
+            <div>
+              <h3 className="text-sm font-medium text-slate-200">
+                About the evaluation methodology
+              </h3>
+
+              <p className="mt-2 text-xs leading-6 text-slate-500">
+                The current evaluation engine uses case-insensitive
+                behavior-marker matching. A score of 80% or higher
+                passes an evaluation. This is a baseline quality
+                check, not a semantic assessment of code correctness.
+                More advanced model-based evaluations can be added
+                in a future iteration.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* FOOTER */}
+        <footer className="mt-10 border-t border-white/10 py-6 text-center text-xs text-slate-600">
+          DevForge AI · Agent Evaluation and Quality Monitoring
+        </footer>
+      </div>
+    </main>
+  );
+}
