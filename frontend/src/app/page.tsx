@@ -140,6 +140,12 @@ const navigationLinks = [
     label: "Evaluation Dashboard",
     description: "Agent quality and evaluation results",
   },
+  {
+    href: "/knowledge",
+    icon: "◈",
+    label: "Knowledge Base",
+    description: "Manage indexed documents and semantic search",
+  },
 ];
 
 export default function Home() {

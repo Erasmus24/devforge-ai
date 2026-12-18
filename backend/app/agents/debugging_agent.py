@@ -1,4 +1,5 @@
-from app.services.llm_service import generate_ai_response
+
+from app.services.rag_generation_service import generate_rag_response
 
 
 DEBUGGING_AGENT_INSTRUCTIONS = """
@@ -50,6 +51,8 @@ When analysing a problem, structure your response as follows:
 
 IMPORTANT RULES:
 
+- Use relevant retrieved project knowledge when available.
+- Distinguish documented project facts from general recommendations.
 - Never invent error messages, logs or project files.
 - If information is insufficient, ask focused questions.
 - Clearly distinguish confirmed causes from hypotheses.
@@ -65,10 +68,42 @@ problems accurately and efficiently.
 
 async def run_debugging_agent(prompt: str) -> str:
     """
-    Execute the DevForge AI Debugging Agent.
+    Execute the RAG-powered DevForge AI Debugging Agent.
+
+    Retrieves relevant project knowledge before generating
+    a debugging response using Gemini.
     """
 
-    return await generate_ai_response(
+    result = await generate_rag_response(
         prompt=prompt,
-        system_instruction=DEBUGGING_AGENT_INSTRUCTIONS
+        n_results=5,
+        system_instruction=DEBUGGING_AGENT_INSTRUCTIONS,
     )
+
+    answer = result["answer"]
+
+    sources = result.get("sources", [])
+
+    if sources:
+        source_lines = [
+            "\n\n**Knowledge sources:**"
+        ]
+
+        for source in sources:
+            source_name = source.get(
+                "source",
+                "Unknown source",
+            )
+
+            document_id = source.get(
+                "document_id",
+                "Unknown document",
+            )
+
+            source_lines.append(
+                f"- {source_name} (`{document_id}`)"
+            )
+
+        answer += "\n".join(source_lines)
+
+    return answer

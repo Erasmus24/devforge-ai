@@ -1,4 +1,5 @@
-from app.services.llm_service import generate_ai_response
+
+from app.services.rag_generation_service import generate_rag_response
 
 
 CODING_AGENT_INSTRUCTIONS = """
@@ -40,6 +41,8 @@ Your responsibilities include:
 RESPONSE GUIDELINES:
 
 - Understand the developer's requirements before proposing a solution.
+- Use relevant retrieved project knowledge when available.
+- Distinguish documented project facts from general recommendations.
 - State important assumptions when requirements are unclear.
 - Provide complete code examples where appropriate.
 - Identify the filenames when suggesting changes to a project.
@@ -54,10 +57,42 @@ Your goal is to help developers build production-quality software.
 
 async def run_coding_agent(prompt: str) -> str:
     """
-    Execute the DevForge AI Coding Agent.
+    Execute the RAG-powered DevForge AI Coding Agent.
+
+    Retrieves relevant project knowledge before generating
+    a coding response using Gemini.
     """
 
-    return await generate_ai_response(
+    result = await generate_rag_response(
         prompt=prompt,
-        system_instruction=CODING_AGENT_INSTRUCTIONS
+        n_results=5,
+        system_instruction=CODING_AGENT_INSTRUCTIONS,
     )
+
+    answer = result["answer"]
+
+    sources = result.get("sources", [])
+
+    if sources:
+        source_lines = [
+            "\n\n**Knowledge sources:**"
+        ]
+
+        for source in sources:
+            source_name = source.get(
+                "source",
+                "Unknown source",
+            )
+
+            document_id = source.get(
+                "document_id",
+                "Unknown document",
+            )
+
+            source_lines.append(
+                f"- {source_name} (`{document_id}`)"
+            )
+
+        answer += "\n".join(source_lines)
+
+    return answer
