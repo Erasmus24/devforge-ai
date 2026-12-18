@@ -1,6 +1,7 @@
 
 import os
 import logging
+import asyncio
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -28,6 +29,9 @@ SECONDARY_FALLBACK_MODEL = os.getenv(
     "gemini-3.1-flash-lite"
 )
 
+# Maximum time allowed for one model attempt.
+MODEL_TIMEOUT_SECONDS = 20
+
 DEFAULT_SYSTEM_INSTRUCTION = (
     "You are DevForge AI, an expert software engineering assistant. "
     "Help developers write, understand, debug, test and improve code. "
@@ -38,6 +42,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
 
 TRANSIENT_ERRORS = {408, 429, 500, 502, 503, 504}
 
+
 async def generate_with_model(
     client,
     model: str,
@@ -45,20 +50,26 @@ async def generate_with_model(
     system_instruction: str
 ) -> str:
 
-    response = await client.aio.models.generate_content(
-        model=model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.2,
-            max_output_tokens=2048,
+    response = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.2,
+                max_output_tokens=2048,
+            ),
         ),
+        timeout=MODEL_TIMEOUT_SECONDS,
     )
 
     if not response.text:
-        raise RuntimeError("The AI model returned an empty response.")
+        raise RuntimeError(
+            "The AI model returned an empty response."
+        )
 
     return response.text
+
 
 async def generate_ai_response(
     prompt: str,
@@ -68,7 +79,9 @@ async def generate_ai_response(
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
-        raise ValueError("Gemini API key is not configured.")
+        raise ValueError(
+            "Gemini API key is not configured."
+        )
 
     client = genai.Client(api_key=api_key)
 
@@ -106,6 +119,22 @@ async def generate_ai_response(
 
             return answer
 
+        except asyncio.TimeoutError as error:
+
+            last_error = error
+
+            logger.warning(
+                "Model %s exceeded the %s-second timeout.",
+                model,
+                MODEL_TIMEOUT_SECONDS,
+            )
+
+            if index < len(models) - 1:
+                logger.info(
+                    "Moving to fallback model: %s",
+                    models[index + 1]
+                )
+
         except errors.APIError as error:
 
             last_error = error
@@ -137,7 +166,7 @@ async def generate_ai_response(
             )
             raise
 
-    if last_error:
-        raise last_error
-
-    raise RuntimeError("No Gemini models were available.")
+    raise RuntimeError(
+        "All configured Gemini models failed or timed out. "
+        f"Last error: {last_error}"
+    ) from last_error
