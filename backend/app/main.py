@@ -3,16 +3,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.ai import router as ai_router
+from app.api.knowledge import router as knowledge_router
 from app.api.executions import router as executions_router
 from app.api.evaluation import router as evaluation_router
+
 from app.evaluation.store import initialize_evaluation_database
 
 
 app = FastAPI(
     title="DevForge AI",
     description="AI-powered Software Engineering Agent",
-    version="0.1.0"
+    version="0.1.0",
 )
+
 
 @app.on_event("startup")
 async def startup_event():
@@ -33,6 +36,7 @@ app.add_middleware(
 
 # Register API routers.
 app.include_router(ai_router)
+app.include_router(knowledge_router)
 app.include_router(executions_router)
 app.include_router(evaluation_router)
 
@@ -42,7 +46,7 @@ async def root():
     return {
         "application": "DevForge AI",
         "message": "Software Engineering AI Agent is running",
-        "version": "0.1.0"
+        "version": "0.1.0",
     }
 
 
@@ -50,5 +54,5 @@ async def root():
 async def health():
     return {
         "status": "healthy",
-        "service": "DevForge AI Backend"
+        "service": "DevForge AI Backend",
     }
