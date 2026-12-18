@@ -51,7 +51,7 @@ def get_docker_executable() -> str:
 async def execute_python_tests(
     source_code: str,
     test_code: str,
-    timeout: int = 30,
+    timeout: int = 60,
 ) -> TestExecutionResult:
     """
     Execute Python source code and pytest tests

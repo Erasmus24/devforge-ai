@@ -6,8 +6,8 @@ from langgraph.graph import StateGraph, START, END
 from app.agents.graph_state import AgentState
 
 from app.agents.graph_nodes import (
-    testing_node,
-    test_failure_debugging_node,
+    testing_node as run_testing_node,
+    test_failure_debugging_node as run_test_failure_debugging_node,
 )
 
 
@@ -32,8 +32,8 @@ def build_failure_test_graph():
 
     workflow = StateGraph(AgentState)
 
-    workflow.add_node("testing", testing_node)
-    workflow.add_node("debug", test_failure_debugging_node)
+    workflow.add_node("testing", run_testing_node)
+    workflow.add_node("debug", run_test_failure_debugging_node)
 
     workflow.add_edge(START, "testing")
 

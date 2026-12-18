@@ -30,7 +30,7 @@ class CodeCorrectnessResult(BaseModel):
 async def evaluate_python_code(
     response: str,
     test_code: str,
-    timeout: int = 30,
+    timeout: int = 60,
 ) -> CodeCorrectnessResult:
     """
     Extract Python code from an AI response and

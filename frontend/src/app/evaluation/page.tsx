@@ -38,6 +38,8 @@ type EvaluationRun = {
 };
 
 type CodeCorrectnessResult = {
+  id?: number;
+  run_id?: string;
   case_id: string;
   agent: string;
   category: string;
@@ -51,14 +53,18 @@ type CodeCorrectnessResult = {
 };
 
 type CodeCorrectnessRun = {
-  evaluation_type: string;
+  evaluation_type?: string;
+  id?: string;
+  run_id?: string;
   agent: string;
-  execution_environment: string;
+  execution_environment?: string;
   total_cases: number;
   passed_cases: number;
   failed_cases: number;
   pass_rate: number;
-  results: CodeCorrectnessResult[];
+  average_run_pass_rate?: number;
+  created_at?: string;
+  results?: CodeCorrectnessResult[];
 };
 
 type HistoryResponse = {
@@ -66,6 +72,29 @@ type HistoryResponse = {
   limit: number;
   offset: number;
   results: EvaluationResult[];
+};
+
+type CodeHistoryResponse = {
+  total: number;
+  limit: number;
+  offset: number;
+  runs: CodeCorrectnessRun[];
+};
+
+type CodeEvaluationAnalytics = {
+  total_runs: number;
+  total_cases: number;
+  passed_cases: number;
+  failed_cases: number;
+  overall_pass_rate: number;
+  average_run_pass_rate: number;
+  daily_trends: {
+    evaluation_date: string;
+    total_runs: number;
+    total_cases: number;
+    passed_cases: number;
+    failed_cases: number;
+  }[];
 };
 
 const navigationLinks = [
@@ -132,107 +161,6 @@ function ScoreBar({ score }: { score: number }) {
   );
 }
 
-function EvaluationCard({
-  result,
-}: {
-  result: EvaluationResult;
-}) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <article className="rounded-2xl border border-white/10 bg-[#0b0f18] p-5 transition hover:border-cyan-400/20">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-medium text-slate-100">
-              {result.case_id}
-            </h3>
-
-            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-400">
-              {result.agent}
-            </span>
-          </div>
-
-          <p className="mt-2 text-xs text-slate-500">
-            {formatDate(result.created_at)}
-          </p>
-        </div>
-
-        <StatusBadge passed={result.passed} />
-      </div>
-
-      <div className="mt-5">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs text-slate-400">
-            Behavior-marker score
-          </span>
-
-          <span className="text-sm font-semibold text-cyan-300">
-            {result.score.toFixed(2)}%
-          </span>
-        </div>
-
-        <ScoreBar score={result.score} />
-      </div>
-
-      <div className="mt-5 grid grid-cols-2 gap-3">
-        <div className="rounded-xl border border-emerald-400/10 bg-emerald-400/[0.04] p-3">
-          <p className="text-xs text-slate-500">
-            Matched behaviors
-          </p>
-
-          <p className="mt-1 text-lg font-semibold text-emerald-300">
-            {result.matched_behaviors.length}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-red-400/10 bg-red-400/[0.04] p-3">
-          <p className="text-xs text-slate-500">
-            Missing behaviors
-          </p>
-
-          <p className="mt-1 text-lg font-semibold text-red-300">
-            {result.missing_behaviors.length}
-          </p>
-        </div>
-      </div>
-
-      <button
-        onClick={() => setExpanded((previous) => !previous)}
-        className="mt-5 text-xs font-medium text-cyan-400 transition hover:text-cyan-200"
-      >
-        {expanded ? "Hide evaluation details ↑" : "View evaluation details ↓"}
-      </button>
-
-      {expanded && (
-        <div className="mt-4 space-y-5 border-t border-white/10 pt-4">
-          <BehaviorList
-            title="Matched behaviors"
-            items={result.matched_behaviors}
-            color="emerald"
-          />
-
-          <BehaviorList
-            title="Missing behaviors"
-            items={result.missing_behaviors}
-            color="red"
-          />
-
-          <div>
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Generated response
-            </p>
-
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-[#080b12] p-4 text-xs leading-6 text-slate-300">
-              {result.generated_response}
-            </pre>
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-
 function StatusBadge({ passed }: { passed: boolean }) {
   return (
     <div
@@ -289,6 +217,101 @@ function BehaviorList({
   );
 }
 
+function EvaluationCard({
+  result,
+}: {
+  result: EvaluationResult;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article className="rounded-2xl border border-white/10 bg-[#0b0f18] p-5 transition hover:border-cyan-400/20">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-medium text-slate-100">
+              {result.case_id}
+            </h3>
+
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] uppercase tracking-wider text-slate-400">
+              {result.agent}
+            </span>
+          </div>
+
+          <p className="mt-2 text-xs text-slate-500">
+            {formatDate(result.created_at)}
+          </p>
+        </div>
+
+        <StatusBadge passed={result.passed} />
+      </div>
+
+      <div className="mt-5">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs text-slate-400">
+            Behavior-marker score
+          </span>
+
+          <span className="text-sm font-semibold text-cyan-300">
+            {result.score.toFixed(2)}%
+          </span>
+        </div>
+
+        <ScoreBar score={result.score} />
+      </div>
+
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <div className="rounded-xl border border-emerald-400/10 bg-emerald-400/[0.04] p-3">
+          <p className="text-xs text-slate-500">Matched behaviors</p>
+          <p className="mt-1 text-lg font-semibold text-emerald-300">
+            {result.matched_behaviors.length}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-red-400/10 bg-red-400/[0.04] p-3">
+          <p className="text-xs text-slate-500">Missing behaviors</p>
+          <p className="mt-1 text-lg font-semibold text-red-300">
+            {result.missing_behaviors.length}
+          </p>
+        </div>
+      </div>
+
+      <button
+        onClick={() => setExpanded((previous) => !previous)}
+        className="mt-5 text-xs font-medium text-cyan-400 transition hover:text-cyan-200"
+      >
+        {expanded ? "Hide evaluation details ↑" : "View evaluation details ↓"}
+      </button>
+
+      {expanded && (
+        <div className="mt-4 space-y-5 border-t border-white/10 pt-4">
+          <BehaviorList
+            title="Matched behaviors"
+            items={result.matched_behaviors}
+            color="emerald"
+          />
+
+          <BehaviorList
+            title="Missing behaviors"
+            items={result.missing_behaviors}
+            color="red"
+          />
+
+          <div>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Generated response
+            </p>
+
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-[#080b12] p-4 text-xs leading-6 text-slate-300">
+              {result.generated_response}
+            </pre>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
 function CodeBlock({
   title,
   code,
@@ -324,7 +347,7 @@ function CodeEvaluationCard({
             {result.case_id}
           </h3>
 
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs capitalize text-slate-500">
             {result.category.replaceAll("_", " ")} · {result.agent} agent
           </p>
         </div>
@@ -404,43 +427,136 @@ function CodeEvaluationCard({
   );
 }
 
+function EmptyState({ message }: { message: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-white/10 bg-[#0b0f18] px-6 py-12 text-center">
+      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/20 bg-cyan-400/10 text-2xl text-cyan-300">
+        ◉
+      </div>
+
+      <h4 className="mt-5 font-medium text-slate-200">
+        Nothing to display yet
+      </h4>
+
+      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
+        {message}
+      </p>
+    </div>
+  );
+}
+
 export default function EvaluationDashboard() {
   const [analytics, setAnalytics] =
     useState<EvaluationAnalytics | null>(null);
 
   const [results, setResults] = useState<EvaluationResult[]>([]);
 
-  const [latestRun, setLatestRun] = useState<EvaluationRun | null>(null);
+  const [latestRun, setLatestRun] =
+    useState<EvaluationRun | null>(null);
 
   const [codeRun, setCodeRun] =
     useState<CodeCorrectnessRun | null>(null);
 
+  const [codeAnalytics, setCodeAnalytics] =
+    useState<CodeEvaluationAnalytics | null>(null);
+
+  const [codeHistory, setCodeHistory] =
+    useState<CodeCorrectnessRun[]>([]);
+
+  const [selectedRunId, setSelectedRunId] =
+    useState<string | null>(null);
+
+  const [selectedHistoricalRun, setSelectedHistoricalRun] =
+    useState<CodeCorrectnessRun | null>(null);
+
   const [isLoading, setIsLoading] = useState(true);
+
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const [runningMode, setRunningMode] = useState<
     "coding" | "correctness" | null
   >(null);
 
+  const [historyPage, setHistoryPage] = useState(0);
+
+  const [historyTotal, setHistoryTotal] = useState(0);
+
   const [error, setError] = useState("");
 
+  const HISTORY_PAGE_SIZE = 10;
+
   const loadDashboard = useCallback(async () => {
-    const [analyticsResponse, historyResponse] = await Promise.all([
+    const [
+      analyticsResponse,
+      historyResponse,
+      codeAnalyticsResponse,
+      codeHistoryResponse,
+    ] = await Promise.all([
       fetch(`${API_URL}/api/evaluation/analytics`),
       fetch(`${API_URL}/api/evaluation/history?limit=20&offset=0`),
+      fetch(`${API_URL}/api/evaluation/code-correctness/analytics`),
+      fetch(
+        `${API_URL}/api/evaluation/code-correctness/history?limit=${HISTORY_PAGE_SIZE}&offset=${historyPage * HISTORY_PAGE_SIZE}`
+      ),
     ]);
 
-    if (!analyticsResponse.ok || !historyResponse.ok) {
+    if (
+      !analyticsResponse.ok ||
+      !historyResponse.ok ||
+      !codeAnalyticsResponse.ok ||
+      !codeHistoryResponse.ok
+    ) {
       throw new Error("Unable to load evaluation dashboard data.");
     }
 
-    const analyticsData =
-      (await analyticsResponse.json()) as EvaluationAnalytics;
-
-    const historyData =
-      (await historyResponse.json()) as HistoryResponse;
+    const [
+      analyticsData,
+      historyData,
+      codeAnalyticsData,
+      codeHistoryData,
+    ] = await Promise.all([
+      analyticsResponse.json() as Promise<EvaluationAnalytics>,
+      historyResponse.json() as Promise<HistoryResponse>,
+      codeAnalyticsResponse.json() as Promise<CodeEvaluationAnalytics>,
+      codeHistoryResponse.json() as Promise<CodeHistoryResponse>,
+    ]);
 
     setAnalytics(analyticsData);
     setResults(historyData.results || []);
+    setCodeAnalytics(codeAnalyticsData);
+    setCodeHistory(codeHistoryData.runs || []);
+    setHistoryTotal(codeHistoryData.total || 0);
+  }, [historyPage]);
+
+  const loadHistoricalRun = useCallback(async (runId: string) => {
+    setHistoryLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/evaluation/code-correctness/history/${encodeURIComponent(runId)}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || "Unable to load the selected evaluation run."
+        );
+      }
+
+      setSelectedHistoricalRun(data as CodeCorrectnessRun);
+      setSelectedRunId(runId);
+      setCodeRun(null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load historical evaluation."
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -507,6 +623,8 @@ export default function EvaluationDashboard() {
     setRunningMode("correctness");
     setError("");
     setCodeRun(null);
+    setSelectedHistoricalRun(null);
+    setSelectedRunId(null);
 
     try {
       const response = await fetch(
@@ -529,6 +647,8 @@ export default function EvaluationDashboard() {
       }
 
       setCodeRun(data as CodeCorrectnessRun);
+
+      await loadDashboard();
     } catch (err) {
       setError(
         err instanceof Error
@@ -540,11 +660,21 @@ export default function EvaluationDashboard() {
     }
   }
 
-  const codePassRate = codeRun?.pass_rate ?? 0;
+  const displayedCodeRun =
+    codeRun || selectedHistoricalRun;
+
+  const displayedCodeResults =
+    displayedCodeRun?.results || [];
+
+  const displayedPassRate =
+    displayedCodeRun?.pass_rate ?? 0;
+
+  const totalHistoryPages = Math.ceil(
+    historyTotal / HISTORY_PAGE_SIZE
+  );
 
   return (
     <main className="min-h-screen bg-[#080b12] text-slate-100">
-      {/* HEADER */}
       <header className="border-b border-white/10 bg-[#0b0f18]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-5 py-5 md:px-8">
           <div className="flex items-center gap-3">
@@ -571,7 +701,6 @@ export default function EvaluationDashboard() {
       </header>
 
       <div className="mx-auto max-w-7xl px-5 py-8 md:px-8">
-        {/* NAVIGATION */}
         <nav className="mb-9 flex flex-wrap gap-2">
           {navigationLinks.map((item) => {
             const active = item.href === "/evaluation";
@@ -593,7 +722,6 @@ export default function EvaluationDashboard() {
           })}
         </nav>
 
-        {/* PAGE TITLE */}
         <section className="mb-8">
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
             QUALITY ASSURANCE / AI OBSERVABILITY
@@ -605,12 +733,11 @@ export default function EvaluationDashboard() {
 
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
             Evaluate AI agent response quality and executable code
-            correctness. Compare behavior-marker scores with independent
-            pytest execution inside Docker.
+            correctness. Track historical evaluation runs, compare
+            outcomes and inspect generated tests and Docker execution.
           </p>
         </section>
 
-        {/* EVALUATION ACTIONS */}
         <section className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-[#0b0f18] p-5">
             <div className="flex items-center gap-3">
@@ -689,7 +816,6 @@ export default function EvaluationDashboard() {
           </div>
         </section>
 
-        {/* ERROR */}
         {error && (
           <div className="mb-6 rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-sm text-red-300">
             <p className="font-medium">Dashboard error</p>
@@ -717,7 +843,6 @@ export default function EvaluationDashboard() {
           </div>
         )}
 
-        {/* MARKER EVALUATION SUMMARY */}
         {latestRun && (
           <section className="mb-8 rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.04] p-5">
             <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
@@ -760,34 +885,29 @@ export default function EvaluationDashboard() {
           </section>
         )}
 
-        {/* EXECUTABLE EVALUATION SUMMARY */}
         {codeRun && (
           <section className="mb-8 rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.04] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                  Executable evaluation completed
-                </p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+              Executable evaluation saved successfully
+            </p>
 
-                <h3 className="mt-2 text-lg font-semibold text-slate-100">
-                  Python code correctness results
-                </h3>
+            <h3 className="mt-2 text-lg font-semibold text-slate-100">
+              Python code correctness results
+            </h3>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  Execution environment: {codeRun.execution_environment}
-                </p>
-              </div>
+            <p className="mt-2 break-all text-xs text-slate-500">
+              Run ID: {codeRun.run_id}
+            </p>
 
-              <span className="rounded-full border border-cyan-400/20 bg-cyan-400/10 px-3 py-1.5 text-xs text-cyan-300">
-                {codeRun.total_cases} cases evaluated
-              </span>
-            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Saved: {formatDate(codeRun.created_at)}
+            </p>
 
-            <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+            <div className="mt-5 grid grid-cols-2 gap-4 md:grid-cols-4">
               <div>
                 <p className="text-xs text-slate-500">Pass rate</p>
                 <p className="mt-1 text-2xl font-semibold text-cyan-300">
-                  {codePassRate.toFixed(2)}%
+                  {codeRun.pass_rate.toFixed(2)}%
                 </p>
               </div>
 
@@ -820,21 +940,15 @@ export default function EvaluationDashboard() {
                 </span>
 
                 <span className="font-semibold text-cyan-300">
-                  {codePassRate.toFixed(2)}%
+                  {codeRun.pass_rate.toFixed(2)}%
                 </span>
               </div>
 
-              <ScoreBar score={codePassRate} />
+              <ScoreBar score={codeRun.pass_rate} />
             </div>
-
-            <p className="mt-4 text-xs text-slate-500">
-              These results reflect the generated tests for this run.
-              They are not yet stored in persistent evaluation history.
-            </p>
           </section>
         )}
 
-        {/* MARKER METRICS */}
         <section>
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-200">
@@ -888,7 +1002,6 @@ export default function EvaluationDashboard() {
           )}
         </section>
 
-        {/* MARKER PASS RATE BREAKDOWN */}
         {!isLoading && analytics && (
           <section className="mt-8 rounded-2xl border border-white/10 bg-[#0b0f18] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -939,30 +1052,352 @@ export default function EvaluationDashboard() {
           </section>
         )}
 
-        {/* EXECUTABLE RESULTS */}
-        {codeRun && (
+        <section className="mt-10">
+          <div className="mb-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+              EXECUTABLE EVALUATION / HISTORICAL ANALYTICS
+            </p>
+
+            <h3 className="mt-2 text-xl font-semibold text-slate-100">
+              Code correctness analytics
+            </h3>
+
+            <p className="mt-1 text-xs text-slate-500">
+              Aggregated metrics from persisted Docker evaluation runs.
+            </p>
+          </div>
+
+          {isLoading ? (
+            <div className="h-36 animate-pulse rounded-2xl border border-white/10 bg-[#0b0f18]" />
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <MetricCard
+                  title="Evaluation runs"
+                  value={String(codeAnalytics?.total_runs ?? 0)}
+                  description="Persisted executable runs"
+                  icon="◷"
+                />
+
+                <MetricCard
+                  title="Overall pass rate"
+                  value={`${(codeAnalytics?.overall_pass_rate ?? 0).toFixed(2)}%`}
+                  description="All passed cases / all cases"
+                  icon="✓"
+                />
+
+                <MetricCard
+                  title="Average run pass rate"
+                  value={`${(codeAnalytics?.average_run_pass_rate ?? 0).toFixed(2)}%`}
+                  description="Average across individual runs"
+                  icon="◈"
+                />
+
+                <MetricCard
+                  title="Evaluated cases"
+                  value={String(codeAnalytics?.total_cases ?? 0)}
+                  description={`${codeAnalytics?.passed_cases ?? 0} passed · ${codeAnalytics?.failed_cases ?? 0} failed`}
+                  icon="⌘"
+                />
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#0b0f18] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h4 className="font-medium text-slate-200">
+                    Historical execution outcomes
+                  </h4>
+
+                  <span className="text-xs text-slate-500">
+                    {codeAnalytics?.total_cases ?? 0} cases
+                  </span>
+                </div>
+
+                <div className="mt-5 flex h-3 overflow-hidden rounded-full bg-white/10">
+                  {(codeAnalytics?.total_cases ?? 0) > 0 && (
+                    <>
+                      <div
+                        className="bg-emerald-400"
+                        style={{
+                          width: `${codeAnalytics?.overall_pass_rate ?? 0}%`,
+                        }}
+                      />
+
+                      <div
+                        className="bg-red-400"
+                        style={{
+                          width: `${100 - (codeAnalytics?.overall_pass_rate ?? 0)}%`,
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-6 text-xs text-slate-400">
+                  <span>
+                    Passed: {codeAnalytics?.passed_cases ?? 0}
+                  </span>
+
+                  <span>
+                    Failed: {codeAnalytics?.failed_cases ?? 0}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#0b0f18] p-5">
+                <h4 className="font-medium text-slate-200">
+                  Daily evaluation trends
+                </h4>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Historical case pass rate grouped by evaluation date.
+                </p>
+
+                {codeAnalytics?.daily_trends.length ? (
+                  <div className="mt-5 space-y-4">
+                    {codeAnalytics.daily_trends.map((trend) => {
+                      const rate =
+                        trend.total_cases > 0
+                          ? (trend.passed_cases / trend.total_cases) * 100
+                          : 0;
+
+                      return (
+                        <div key={trend.evaluation_date}>
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-300">
+                              {trend.evaluation_date}
+                            </span>
+
+                            <span className="text-slate-500">
+                              {trend.total_runs} runs · {trend.total_cases} cases · {rate.toFixed(2)}%
+                            </span>
+                          </div>
+
+                          <ScoreBar score={rate} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-5 text-sm text-slate-500">
+                    No executable evaluation runs have been recorded yet.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="mt-10">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                PERSISTENT SQLITE STORAGE
+              </p>
+
+              <h3 className="mt-2 text-xl font-semibold text-slate-100">
+                Executable evaluation history
+              </h3>
+
+              <p className="mt-1 text-xs text-slate-500">
+                Select a saved run to inspect its generated solutions,
+                pytest tests and Docker output.
+              </p>
+            </div>
+
+            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-400">
+              {historyTotal} saved runs
+            </span>
+          </div>
+
+          {isLoading ? (
+            <div className="rounded-2xl border border-white/10 bg-[#0b0f18] p-8 text-center text-sm text-slate-500">
+              Loading executable evaluation history...
+            </div>
+          ) : codeHistory.length === 0 ? (
+            <EmptyState message="Run an executable code evaluation to create your first persistent evaluation record." />
+          ) : (
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-[0.85fr_1.15fr]">
+              <div className="space-y-3">
+                {codeHistory.map((run) => {
+                  const runId = run.id || run.run_id || "";
+                  const selected = selectedRunId === runId;
+
+                  return (
+                    <button
+                      key={runId}
+                      onClick={() => loadHistoricalRun(runId)}
+                      disabled={historyLoading}
+                      className={`w-full rounded-2xl border p-4 text-left transition ${
+                        selected
+                          ? "border-cyan-400/40 bg-cyan-400/[0.07]"
+                          : "border-white/10 bg-[#0b0f18] hover:border-cyan-400/30"
+                      } disabled:opacity-60`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-medium text-slate-200">
+                          {formatDate(run.created_at)}
+                        </span>
+
+                        <StatusBadge
+                          passed={run.failed_cases === 0}
+                        />
+                      </div>
+
+                      <p className="mt-3 break-all font-mono text-[10px] text-slate-500">
+                        {runId}
+                      </p>
+
+                      <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+                        <div>
+                          <p className="text-slate-500">Pass rate</p>
+                          <p className="mt-1 font-semibold text-cyan-300">
+                            {run.pass_rate.toFixed(2)}%
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-slate-500">Passed</p>
+                          <p className="mt-1 font-semibold text-emerald-300">
+                            {run.passed_cases}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-slate-500">Failed</p>
+                          <p className="mt-1 font-semibold text-red-300">
+                            {run.failed_cases}
+                          </p>
+                        </div>
+                      </div>
+
+                      <p className="mt-3 text-xs text-slate-500">
+                        {run.total_cases} evaluation cases · {run.agent} agent
+                      </p>
+
+                      <p className="mt-3 text-xs font-medium text-cyan-400">
+                        {selected ? "Currently selected" : "View saved run →"}
+                      </p>
+                    </button>
+                  );
+                })}
+
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <button
+                    onClick={() => setHistoryPage((page) => Math.max(0, page - 1))}
+                    disabled={historyPage === 0 || historyLoading}
+                    className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 transition hover:border-cyan-400/30 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    ← Previous
+                  </button>
+
+                  <span className="text-xs text-slate-500">
+                    Page {historyPage + 1} of {Math.max(1, totalHistoryPages)}
+                  </span>
+
+                  <button
+                    onClick={() =>
+                      setHistoryPage((page) =>
+                        Math.min(Math.max(0, totalHistoryPages - 1), page + 1)
+                      )
+                    }
+                    disabled={
+                      historyPage + 1 >= totalHistoryPages ||
+                      historyLoading
+                    }
+                    className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 transition hover:border-cyan-400/30 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-w-0">
+                {historyLoading ? (
+                  <div className="rounded-2xl border border-white/10 bg-[#0b0f18] p-10 text-center text-sm text-slate-500">
+                    Loading saved evaluation details...
+                  </div>
+                ) : selectedHistoricalRun ? (
+                  <div className="space-y-5">
+                    <div className="rounded-2xl border border-cyan-400/20 bg-[#0b0f18] p-5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                        Saved evaluation run
+                      </p>
+
+                      <h4 className="mt-2 font-semibold text-slate-100">
+                        Evaluation details
+                      </h4>
+
+                      <p className="mt-2 break-all font-mono text-[10px] text-slate-500">
+                        {selectedHistoricalRun.id}
+                      </p>
+
+                      <p className="mt-2 text-xs text-slate-500">
+                        {formatDate(selectedHistoricalRun.created_at)}
+                      </p>
+
+                      <div className="mt-5 grid grid-cols-3 gap-3">
+                        <div>
+                          <p className="text-xs text-slate-500">Pass rate</p>
+                          <p className="mt-1 text-lg font-semibold text-cyan-300">
+                            {selectedHistoricalRun.pass_rate.toFixed(2)}%
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-slate-500">Passed</p>
+                          <p className="mt-1 text-lg font-semibold text-emerald-300">
+                            {selectedHistoricalRun.passed_cases}
+                          </p>
+                        </div>
+
+                        <div>
+                          <p className="text-xs text-slate-500">Failed</p>
+                          <p className="mt-1 text-lg font-semibold text-red-300">
+                            {selectedHistoricalRun.failed_cases}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-4">
+                      {(selectedHistoricalRun.results || []).map((result) => (
+                        <CodeEvaluationCard
+                          key={`${result.case_id}-${result.id ?? ""}`}
+                          result={result}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <EmptyState message="Select an evaluation run from the history list to inspect its complete saved results." />
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {displayedCodeRun && (
           <section className="mt-10">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-lg font-semibold text-slate-100">
-                  Executable code evaluation results
+                  {codeRun ? "Latest executable results" : "Selected historical results"}
                 </h3>
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Generated solutions, independent pytest tests and
-                  Docker execution details
+                  {displayedCodeResults.length} detailed evaluation results
                 </p>
               </div>
 
               <span className="rounded-full border border-cyan-400/20 bg-cyan-400/5 px-3 py-1.5 text-xs text-cyan-300">
-                {codeRun.results.length} results
+                {displayedPassRate.toFixed(2)}% pass rate
               </span>
             </div>
 
             <div className="space-y-4">
-              {codeRun.results.map((result) => (
+              {displayedCodeResults.map((result) => (
                 <CodeEvaluationCard
-                  key={result.case_id}
+                  key={`${result.case_id}-${result.id ?? ""}`}
                   result={result}
                 />
               ))}
@@ -970,22 +1405,15 @@ export default function EvaluationDashboard() {
           </section>
         )}
 
-        {/* MARKER EVALUATION HISTORY */}
         <section className="mt-10">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-lg font-semibold text-slate-100">
-                Behavior-marker evaluation history
-              </h3>
+          <div className="mb-5">
+            <h3 className="text-lg font-semibold text-slate-100">
+              Behavior-marker evaluation history
+            </h3>
 
-              <p className="mt-1 text-xs text-slate-500">
-                Persisted agent evaluation results
-              </p>
-            </div>
-
-            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-400">
-              {results.length} results loaded
-            </span>
+            <p className="mt-1 text-xs text-slate-500">
+              Persisted agent evaluation results
+            </p>
           </div>
 
           {isLoading ? (
@@ -993,20 +1421,7 @@ export default function EvaluationDashboard() {
               Loading evaluation history...
             </div>
           ) : results.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/10 bg-[#0b0f18] px-6 py-14 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-400/20 bg-cyan-400/10 text-2xl text-cyan-300">
-                ◉
-              </div>
-
-              <h4 className="mt-5 font-medium text-slate-200">
-                No evaluations yet
-              </h4>
-
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-                Run a Coding Agent evaluation to generate results and
-                start tracking agent quality.
-              </p>
-            </div>
+            <EmptyState message="Run a Coding Agent evaluation to generate behavior-marker results." />
           ) : (
             <div className="space-y-4">
               {results.map((result, index) => (
@@ -1022,7 +1437,6 @@ export default function EvaluationDashboard() {
           )}
         </section>
 
-        {/* METHODOLOGY */}
         <section className="mt-8 rounded-xl border border-white/10 bg-white/[0.02] p-5">
           <div className="flex items-start gap-3">
             <span className="text-lg text-cyan-400">ⓘ</span>
@@ -1054,20 +1468,28 @@ export default function EvaluationDashboard() {
 
                 <p>
                   <strong className="text-slate-300">
+                    Persistent evaluation history:
+                  </strong>{" "}
+                  Evaluation run metadata and individual generated
+                  solutions, tests and execution results are stored in
+                  SQLite. Historical runs can be retrieved and inspected.
+                </p>
+
+                <p>
+                  <strong className="text-slate-300">
                     Important limitation:
                   </strong>{" "}
                   AI-generated tests may overlook defects or incorrect
                   assumptions. A passing result means the generated code
                   passed the generated tests, not that the implementation
-                  is universally correct. Executable results are currently
-                  held in page state rather than persistent history.
+                  is universally correct. Docker isolation is a
+                  development baseline, not a production-grade sandbox.
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* FOOTER */}
         <footer className="mt-10 border-t border-white/10 py-6 text-center text-xs text-slate-600">
           DevForge AI · Agent Evaluation and Quality Monitoring
         </footer>
