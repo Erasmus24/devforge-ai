@@ -123,6 +123,18 @@ const endpoints: Record<AgentMode, string> = {
 
 const navigationLinks = [
   {
+    href: "/testing",
+    icon: "▣",
+    label: "Project Testing",
+    description: "Generate and execute Python project tests in Docker",
+  },
+  {
+    href: "/workflows",
+    icon: "⌘",
+    label: "Workflow Builder",
+    description: "Design and execute visual AI workflows",
+  },
+  {
     href: "/history",
     icon: "◷",
     label: "Workflow History",
