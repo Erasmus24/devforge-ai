@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import {
   useCallback,
@@ -28,6 +28,8 @@ import {
 } from "@xyflow/react";
 
 import "@xyflow/react/dist/style.css";
+
+import DeploymentManager from "./DeploymentManager";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -4932,6 +4934,7 @@ export default function ModelStudioPage() {
         <ModelStudioEditor />
       </ReactFlowProvider>
       <ExperimentTrackingPanel />
+      <DeploymentManager />
     </>
   );
 }
