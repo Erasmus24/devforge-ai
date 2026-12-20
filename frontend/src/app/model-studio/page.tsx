@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   useCallback,
@@ -239,7 +239,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Data Profiler",
     description: "Analyse dataset quality",
     category: "Data",
-    icon: "📊",
+    icon: "\u{1F4CA}",
     color: "#0891b2",
     config: { include_statistics: "true" },
   },
@@ -248,7 +248,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Handle Missing Values",
     description: "Treat missing data",
     category: "Preparation",
-    icon: "🧹",
+    icon: "\u{1F9F9}",
     color: "#7c3aed",
     config: {
       operation: "handle_missing",
@@ -273,7 +273,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Encode Features",
     description: "Convert categorical features",
     category: "Preparation",
-    icon: "🔤",
+    icon: "\u{1F524}",
     color: "#7c3aed",
     config: {
       operation: "encode_features",
@@ -299,7 +299,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Train/Test Split",
     description: "Split data for training",
     category: "Splitting",
-    icon: "🔀",
+    icon: "\u{1F500}",
     color: "#ca8a04",
     config: {
       operation: "train_test_split",
@@ -312,7 +312,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Classification",
     description: "Classification model",
     category: "Models",
-    icon: "🎯",
+    icon: "\u{1F3AF}",
     color: "#059669",
     config: { algorithm: "random_forest", target_column: "" },
   },
@@ -321,7 +321,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Regression",
     description: "Regression model",
     category: "Models",
-    icon: "📈",
+    icon: "\u{1F4C8}",
     color: "#059669",
     config: { algorithm: "random_forest", target_column: "" },
   },
@@ -330,7 +330,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Clustering",
     description: "Unsupervised learning model",
     category: "Models",
-    icon: "🧩",
+    icon: "\u{1F9E9}",
     color: "#059669",
     config: { algorithm: "kmeans", clusters: "3" },
   },
@@ -341,7 +341,7 @@ const nodeTemplates: NodeTemplate[] = [
     category: "Training",
     icon: "\u2699\uFE0F",
     color: "#2563eb",
-    config: { epochs: "100", random_state: "42" },
+    config: { epochs: "100", random_state: "42", target_column: "" },
   },
   {
     type: "tuning",
@@ -357,7 +357,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Model Evaluator",
     description: "Evaluate model performance",
     category: "Evaluation",
-    icon: "📋",
+    icon: "\u{1F4CB}",
     color: "#d97706",
     config: { metric: "accuracy" },
   },
@@ -366,7 +366,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Confusion Matrix",
     description: "Inspect classification results",
     category: "Evaluation",
-    icon: "▦",
+    icon: "\u{1F9E9}",
     color: "#d97706",
     config: { normalize: "false" },
   },
@@ -375,7 +375,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Save Model",
     description: "Save a trained model artifact",
     category: "Output",
-    icon: "💾",
+    icon: "\u{1F4BE}",
     color: "#db2777",
     config: { model_name: "my-model", format: "joblib" },
   },
@@ -384,7 +384,7 @@ const nodeTemplates: NodeTemplate[] = [
     label: "Prediction Output",
     description: "Generate model predictions",
     category: "Output",
-    icon: "🚀",
+    icon: "\u{1F680}",
     color: "#db2777",
     config: { output_format: "json" },
   },
@@ -891,7 +891,7 @@ function DatasetManager({
               cursor: uploading ? "wait" : "pointer",
             }}
           >
-            {uploading ? "Uploading..." : "＋ Upload CSV"}
+            {uploading ? "Uploading..." : "+ Upload CSV"}
             <input
               type="file"
               accept=".csv,text/csv"
@@ -910,7 +910,7 @@ function DatasetManager({
           </button>
 
           <span style={{ color: "#64748b", fontSize: 10 }}>
-            CSV files · Maximum 10 MB
+            CSV files {"\u00b7"} Maximum 10 MB
           </span>
         </div>
 
@@ -1009,12 +1009,12 @@ function DatasetManager({
                         overflowWrap: "anywhere",
                       }}
                     >
-                      📄 {dataset.filename}
+                      ðŸ“„ {dataset.filename}
                     </div>
                     <div
                       style={{ color: "#64748b", fontSize: 10, marginTop: 7 }}
                     >
-                      {dataset.profile.row_count.toLocaleString()} rows ·{" "}
+                      {dataset.profile.row_count.toLocaleString()} rows {"\u00b7"}{" "}
                       {dataset.profile.column_count} columns
                     </div>
                     <div
@@ -1270,7 +1270,7 @@ function DatasetManager({
                                 </div>
                                 <div style={{ fontSize: 11, marginTop: 4 }}>
                                   {value === null
-                                    ? "—"
+                                    ? "\u2014"
                                     : Number(value).toFixed(2)}
                                 </div>
                               </div>
@@ -2296,7 +2296,7 @@ function ModelStudioEditor() {
             <div style={{ fontSize: 11, color: "#94a3b8" }}>
               Pipeline canvas
               <span style={{ color: "#475569", marginLeft: 10 }}>
-                {nodes.length} nodes · {edges.length} connections
+                {nodes.length} nodes {"\u00b7"} {edges.length} connections
               </span>
             </div>
 
@@ -2664,7 +2664,7 @@ function ModelStudioEditor() {
                 })}
 
               {(selectedNode.id.startsWith("classification-") ||
-                selectedNode.id.startsWith("regression-")) && (
+                selectedNode.id.startsWith("regression-") || selectedNode.id.startsWith("trainer-")) && (
                 <div style={{ marginBottom: 15 }}>
                   <PropertyLabel>Target Column</PropertyLabel>
                   <select
@@ -2781,7 +2781,7 @@ function ModelStudioEditor() {
                       cursor: isExecuting ? "wait" : "pointer",
                     }}
                   >
-                    {isExecuting ? "Executing..." : "▶ Execute node"}
+                    {isExecuting ? "Executing..." : "\u25b6 Execute node"}
                   </button>
 
                   {executionError && (
@@ -2819,7 +2819,7 @@ function ModelStudioEditor() {
                           fontSize: 10,
                         }}
                       >
-                        ✓ Operation completed
+                        {"\u2713"} Operation completed
                       </div>
 
                       <div
@@ -2881,7 +2881,7 @@ function ModelStudioEditor() {
                           fontSize: 10,
                         }}
                       >
-                        ✓ Split completed
+                        {"\u2713"} Split completed
                       </div>
 
                       <div
@@ -3265,7 +3265,7 @@ function ModelStudioEditor() {
                 <div
                   style={{ color: "#94a3b8", fontSize: 10, marginTop: 5 }}
                 >
-                  {attachedDataset.profile.row_count} rows ·{" "}
+                  {attachedDataset.profile.row_count} rows {"\u00b7"}{" "}
                   {attachedDataset.profile.column_count} columns
                 </div>
                 <div
@@ -3331,7 +3331,7 @@ function ModelStudioEditor() {
                 marginBottom: 6,
               }}
             >
-              STAGE 14.3
+              STAGE 14.5
             </div>
             <div
               style={{
@@ -3340,9 +3340,8 @@ function ModelStudioEditor() {
                 lineHeight: 1.6,
               }}
             >
-              Dataset upload, profiling and preprocessing are connected.
-              Training, evaluation and full pipeline orchestration are upcoming
-              stages.
+              Dataset upload, preprocessing, model training, evaluation,
+full pipeline execution and MLflow experiment tracking are connected.
             </div>
           </div>
         </aside>
@@ -3365,7 +3364,7 @@ function ModelStudioEditor() {
         <span>
           <span style={{ color: "#34d399" }}>{String.fromCodePoint(0x25CF)}</span> Model Studio ready
         </span>
-        <span>DevForge AI · Machine Learning Workspace</span>
+        <span>DevForge AI {"\u00b7"} Machine Learning Workspace</span>
       </footer>
 
       {showDatasets && (
@@ -3378,10 +3377,735 @@ function ModelStudioEditor() {
   );
 }
 
+type TrackingExperiment = {
+  experiment_id: string;
+  name: string;
+  artifact_location: string;
+  lifecycle_stage: string;
+};
+
+type TrackingRun = {
+  run_id: string;
+  experiment_id: string;
+  status: string;
+  start_time: number | null;
+  end_time: number | null;
+  artifact_uri: string;
+  params: Record<string, string>;
+  metrics: Record<string, number>;
+  tags: Record<string, string>;
+};
+
+type TrackingVersion = {
+  name: string;
+  version: string;
+  run_id: string;
+  status: string;
+  current_stage: string;
+  source: string;
+  creation_timestamp?: number;
+};
+
+type TrackingModel = {
+  name: string;
+  description: string | null;
+  latest_versions: TrackingVersion[];
+};
+
+async function trackingRequest<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(
+      body?.detail || `Request failed (${response.status})`
+    );
+  }
+
+  return response.json() as Promise<T>;
+}
+
+function formatTrackingDate(timestamp: number | null | undefined) {
+  if (!timestamp) return "\u2014";
+
+  return new Date(timestamp).toLocaleString();
+}
+
+function TrackingMetric({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | number;
+}) {
+  return (
+    <div
+      style={{
+        padding: 14,
+        border: "1px solid #1e293b",
+        borderRadius: 9,
+        background: "#0b111b",
+        minWidth: 0,
+      }}
+    >
+      <div
+        style={{
+          color: "#64748b",
+          fontSize: 10,
+          textTransform: "uppercase",
+          letterSpacing: 0.8,
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          color: "#e2e8f0",
+          fontSize: 22,
+          fontWeight: 800,
+          marginTop: 7,
+          overflowWrap: "anywhere",
+        }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function ExperimentTrackingPanel() {
+  const [experiments, setExperiments] = useState<TrackingExperiment[]>([]);
+  const [runs, setRuns] = useState<TrackingRun[]>([]);
+  const [models, setModels] = useState<TrackingModel[]>([]);
+  const [versions, setVersions] = useState<TrackingVersion[]>([]);
+  const [selectedExperiment, setSelectedExperiment] = useState("");
+  const [expandedModel, setExpandedModel] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [versionError, setVersionError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState("");
+
+  const loadRuns = useCallback(async (experimentId: string) => {
+    if (!experimentId) {
+      setRuns([]);
+      return;
+    }
+
+    const result = await trackingRequest<TrackingRun[]>(
+      `/api/ai/model-studio/mlflow/experiments/${encodeURIComponent(experimentId)}/runs?max_results=100`
+    );
+
+    setRuns(result);
+  }, []);
+
+  const loadTracking = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const [experimentData, modelData] = await Promise.all([
+        trackingRequest<TrackingExperiment[]>(
+          "/api/ai/model-studio/mlflow/experiments"
+        ),
+        trackingRequest<TrackingModel[]>(
+          "/api/ai/model-studio/mlflow/models"
+        ),
+      ]);
+
+      setExperiments(experimentData);
+      setModels(modelData);
+
+      const preferred =
+        experimentData.find(
+          (item) => item.name === "DevForge Model Studio"
+        ) || experimentData[0];
+
+      const experimentId = preferred?.experiment_id || "";
+      setSelectedExperiment(experimentId);
+
+      await loadRuns(experimentId);
+      setLastUpdated(new Date().toLocaleTimeString());
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not load MLflow tracking data."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [loadRuns]);
+
+  useEffect(() => {
+    void loadTracking();
+  }, [loadTracking]);
+
+  const handleExperimentChange = async (experimentId: string) => {
+    setSelectedExperiment(experimentId);
+    setRuns([]);
+    setError("");
+
+    try {
+      await loadRuns(experimentId);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not load experiment runs."
+      );
+    }
+  };
+
+  const handleModelClick = async (modelName: string) => {
+    if (expandedModel === modelName) {
+      setExpandedModel("");
+      setVersions([]);
+      return;
+    }
+
+    setExpandedModel(modelName);
+    setVersions([]);
+    setVersionError("");
+    setVersionsLoading(true);
+
+    try {
+      const result = await trackingRequest<TrackingVersion[]>(
+        `/api/ai/model-studio/mlflow/models/${encodeURIComponent(modelName)}/versions`
+      );
+      setVersions(result);
+    } catch (err) {
+      setVersionError(
+        err instanceof Error ? err.message : "Could not load model versions."
+      );
+    } finally {
+      setVersionsLoading(false);
+    }
+  };
+
+  const selectedExperimentName =
+    experiments.find(
+      (item) => item.experiment_id === selectedExperiment
+    )?.name || "No experiment selected";
+
+  const completedRuns = runs.filter(
+    (run) => run.status === "FINISHED"
+  ).length;
+
+  const failedRuns = runs.filter(
+    (run) => run.status === "FAILED"
+  ).length;
+
+  const panelCard: React.CSSProperties = {
+    background: "#0b111b",
+    border: "1px solid #1e293b",
+    borderRadius: 10,
+    padding: 16,
+    minWidth: 0,
+  };
+
+  const smallLabel: React.CSSProperties = {
+    color: "#64748b",
+    fontSize: 10,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+    fontWeight: 700,
+  };
+
+  const tableCell: React.CSSProperties = {
+    padding: "11px 12px",
+    borderBottom: "1px solid #1e293b",
+    textAlign: "left",
+    verticalAlign: "top",
+    fontSize: 11,
+    overflowWrap: "anywhere",
+  };
+
+  return (
+    <section
+      style={{
+        padding: "24px",
+        background: "#080b12",
+        color: "#e2e8f0",
+        borderTop: "1px solid #1e293b",
+        fontFamily: "Arial, Helvetica, sans-serif",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 14,
+          marginBottom: 20,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 800 }}>
+            Experiment Tracking
+            <span style={{ color: "#22d3ee" }}> / MLflow</span>
+          </div>
+          <div style={{ color: "#64748b", fontSize: 11, marginTop: 5 }}>
+            Training history, experiment metrics and registered model versions
+          </div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {lastUpdated && (
+            <span style={{ color: "#64748b", fontSize: 10 }}>
+              Updated {lastUpdated}
+            </span>
+          )}
+          <button
+            onClick={() => void loadTracking()}
+            disabled={loading}
+            style={{
+              background: "#164e63",
+              border: "1px solid #0e7490",
+              borderRadius: 7,
+              padding: "9px 14px",
+              color: "#cffafe",
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: loading ? "wait" : "pointer",
+              opacity: loading ? 0.6 : 1,
+            }}
+          >
+            {loading ? "Refreshing..." : "\u21bb Refresh tracking"}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          style={{
+            padding: 13,
+            marginBottom: 16,
+            background: "rgba(127,29,29,0.18)",
+            border: "1px solid #7f1d1d",
+            borderRadius: 8,
+            color: "#fca5a5",
+            fontSize: 11,
+          }}
+        >
+          {error}
+          <div style={{ color: "#94a3b8", marginTop: 5 }}>
+            Confirm that the DevForge AI backend is running and MLflow storage
+            has initialized.
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div style={{ ...panelCard, color: "#94a3b8", fontSize: 12 }}>
+          Loading MLflow experiments and registered models...
+        </div>
+      ) : (
+        <>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+              gap: 12,
+              marginBottom: 18,
+            }}
+          >
+            <TrackingMetric
+              label="Experiments"
+              value={experiments.length}
+            />
+            <TrackingMetric label="Training runs" value={runs.length} />
+            <TrackingMetric label="Completed runs" value={completedRuns} />
+            <TrackingMetric label="Failed runs" value={failedRuns} />
+            <TrackingMetric label="Registered models" value={models.length} />
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 1.7fr) minmax(280px, 1fr)",
+              gap: 16,
+              alignItems: "start",
+            }}
+          >
+            <div style={panelCard}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 10,
+                  marginBottom: 15,
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 800 }}>
+                  Training runs
+                </div>
+
+                <select
+                  value={selectedExperiment}
+                  onChange={(event) =>
+                    void handleExperimentChange(event.target.value)
+                  }
+                  style={{
+                    background: "#111827",
+                    border: "1px solid #334155",
+                    borderRadius: 6,
+                    color: "#cbd5e1",
+                    padding: "7px 9px",
+                    fontSize: 11,
+                    maxWidth: "100%",
+                  }}
+                >
+                  {experiments.length === 0 && (
+                    <option value="">No experiments available</option>
+                  )}
+                  {experiments.map((experiment) => (
+                    <option
+                      key={experiment.experiment_id}
+                      value={experiment.experiment_id}
+                    >
+                      {experiment.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ ...smallLabel, marginBottom: 10 }}>
+                {selectedExperimentName}
+              </div>
+
+              {runs.length === 0 ? (
+                <div
+                  style={{
+                    padding: "28px 12px",
+                    textAlign: "center",
+                    color: "#64748b",
+                    fontSize: 11,
+                  }}
+                >
+                  No training runs recorded for this experiment yet.
+                  <div style={{ marginTop: 7 }}>
+                    Train a model in Model Studio to create the first run.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      minWidth: 530,
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ color: "#64748b" }}>
+                        <th style={tableCell}>Run</th>
+                        <th style={tableCell}>Status</th>
+                        <th style={tableCell}>Started</th>
+                        <th style={tableCell}>Key metrics</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runs.map((run) => {
+                        const metrics = Object.entries(run.metrics || {});
+                        const statusColor =
+                          run.status === "FINISHED"
+                            ? "#34d399"
+                            : run.status === "FAILED"
+                              ? "#f87171"
+                              : "#fbbf24";
+
+                        return (
+                          <tr key={run.run_id}>
+                            <td style={tableCell}>
+                              <div
+                                style={{
+                                  color: "#67e8f9",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {run.tags?.["mlflow.runName"] || "Training run"}
+                              </div>
+                              <div
+                                style={{
+                                  color: "#64748b",
+                                  fontSize: 9,
+                                  marginTop: 5,
+                                  maxWidth: 160,
+                                  overflowWrap: "anywhere",
+                                }}
+                              >
+                                {run.run_id}
+                              </div>
+                            </td>
+                            <td style={tableCell}>
+                              <span
+                                style={{
+                                  color: statusColor,
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {run.status}
+                              </span>
+                            </td>
+                            <td style={tableCell}>
+                              {formatTrackingDate(run.start_time)}
+                            </td>
+                            <td style={tableCell}>
+                              {metrics.length ? (
+                                metrics.slice(0, 3).map(([key, value]) => (
+                                  <div
+                                    key={key}
+                                    style={{
+                                      color: "#cbd5e1",
+                                      marginBottom: 4,
+                                    }}
+                                  >
+                                    <span style={{ color: "#64748b" }}>
+                                      {key}:
+                                    </span>{" "}
+                                    {Number(value).toFixed(4)}
+                                  </div>
+                                ))
+                              ) : (
+                                <span style={{ color: "#64748b" }}>\u2014</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {runs.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <div style={smallLabel}>Run details</div>
+                  {runs.slice(0, 10).map((run) => (
+                    <details
+                      key={`${run.run_id}-details`}
+                      style={{
+                        borderTop: "1px solid #1e293b",
+                        padding: "10px 0",
+                      }}
+                    >
+                      <summary
+                        style={{
+                          color: "#94a3b8",
+                          fontSize: 10,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Parameters, tags and full metrics \u2014 {run.run_id}
+                      </summary>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                          gap: 12,
+                          marginTop: 10,
+                        }}
+                      >
+                        {[
+                          ["Parameters", run.params],
+                          ["Metrics", run.metrics],
+                          ["Tags", run.tags],
+                        ].map(([heading, values]) => (
+                          <div
+                            key={heading as string}
+                            style={{
+                              background: "#080b12",
+                              padding: 10,
+                              borderRadius: 7,
+                              minWidth: 0,
+                            }}
+                          >
+                            <div style={{ ...smallLabel, marginBottom: 8 }}>
+                              {heading as string}
+                            </div>
+                            <pre
+                              style={{
+                                whiteSpace: "pre-wrap",
+                                overflowWrap: "anywhere",
+                                color: "#94a3b8",
+                                fontSize: 9,
+                                lineHeight: 1.6,
+                                margin: 0,
+                              }}
+                            >
+                              {JSON.stringify(values, null, 2)}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={panelCard}>
+              <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 5 }}>
+                Model Registry
+              </div>
+              <div
+                style={{
+                  color: "#64748b",
+                  fontSize: 10,
+                  marginBottom: 15,
+                }}
+              >
+                Registered models and their version history
+              </div>
+
+              {models.length === 0 ? (
+                <div
+                  style={{
+                    padding: "25px 10px",
+                    textAlign: "center",
+                    color: "#64748b",
+                    fontSize: 11,
+                  }}
+                >
+                  No registered models yet.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: 9 }}>
+                  {models.map((model) => (
+                    <div
+                      key={model.name}
+                      style={{
+                        border: "1px solid #263449",
+                        borderRadius: 8,
+                        padding: 11,
+                        background: "#080b12",
+                      }}
+                    >
+                      <button
+                        onClick={() => void handleModelClick(model.name)}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          width: "100%",
+                          border: 0,
+                          padding: 0,
+                          background: "transparent",
+                          color: "#67e8f9",
+                          textAlign: "left",
+                          fontWeight: 700,
+                          fontSize: 11,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span style={{ overflowWrap: "anywhere" }}>
+                          {model.name}
+                        </span>
+                        <span style={{ color: "#64748b" }}>
+                          {expandedModel === model.name ? "\u2212" : "+"}
+                        </span>
+                      </button>
+
+                      <div
+                        style={{
+                          color: "#64748b",
+                          fontSize: 10,
+                          marginTop: 7,
+                        }}
+                      >
+                        {model.latest_versions?.length || 0} latest version(s)
+                      </div>
+
+                      {expandedModel === model.name && (
+                        <div style={{ marginTop: 12 }}>
+                          {versionsLoading ? (
+                            <div style={{ color: "#94a3b8", fontSize: 10 }}>
+                              Loading versions...
+                            </div>
+                          ) : versionError ? (
+                            <div style={{ color: "#fca5a5", fontSize: 10 }}>
+                              {versionError}
+                            </div>
+                          ) : versions.length === 0 ? (
+                            <div style={{ color: "#64748b", fontSize: 10 }}>
+                              No versions found.
+                            </div>
+                          ) : (
+                            versions.map((version) => (
+                              <div
+                                key={`${version.name}-${version.version}`}
+                                style={{
+                                  borderTop: "1px solid #1e293b",
+                                  paddingTop: 9,
+                                  marginTop: 9,
+                                  fontSize: 10,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    gap: 8,
+                                  }}
+                                >
+                                  <strong style={{ color: "#e2e8f0" }}>
+                                    Version {version.version}
+                                  </strong>
+                                  <span style={{ color: "#34d399" }}>
+                                    {version.current_stage || version.status}
+                                  </span>
+                                </div>
+                                <div
+                                  style={{
+                                    color: "#64748b",
+                                    marginTop: 6,
+                                    overflowWrap: "anywhere",
+                                  }}
+                                >
+                                  Run: {version.run_id}
+                                </div>
+                                {version.creation_timestamp && (
+                                  <div
+                                    style={{
+                                      color: "#64748b",
+                                      marginTop: 4,
+                                    }}
+                                  >
+                                    Created:{" "}
+                                    {formatTrackingDate(
+                                      version.creation_timestamp
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function ModelStudioPage() {
   return (
-    <ReactFlowProvider>
-      <ModelStudioEditor />
-    </ReactFlowProvider>
+    <>
+      <ReactFlowProvider>
+        <ModelStudioEditor />
+      </ReactFlowProvider>
+      <ExperimentTrackingPanel />
+    </>
   );
 }

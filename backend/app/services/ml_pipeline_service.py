@@ -440,9 +440,8 @@ def execute_pipeline(
                             "The dataset could not be loaded as a DataFrame."
                         )
 
-                    target_column = str(
-                        config.get("target_column", "target")
-                    ).strip()
+                    # Target selection belongs to the task or trainer node.
+                    # Loading a dataset must not assume a column named "target".
 
                     details = {
                         "dataset_id": request.dataset_id,
@@ -610,7 +609,7 @@ def execute_pipeline(
                     ).lower()
 
                     target_column = str(
-                        config.get("target_column", target_column or "target")
+                        config.get("target_column") or target_column or ""
                     ).strip()
 
                     details = {
@@ -632,6 +631,25 @@ def execute_pipeline(
                             "A classification or regression node "
                             "must execute before the trainer."
                         )
+
+                    trainer_target_column = str(
+                        config.get("target_column") or target_column or ""
+                    ).strip()
+
+                    if not trainer_target_column:
+                        raise DatasetError(
+                            "Select a target column in the Model Trainer "
+                            "or Classification/Regression node."
+                        )
+
+                    if trainer_target_column not in dataframe.columns:
+                        raise DatasetError(
+                            f"Target column '{trainer_target_column}' "
+                            "was not found in the connected dataset. "
+                            "Choose an available dataset column."
+                        )
+
+                    target_column = trainer_target_column
 
                     try:
                         trainer_random_state = int(
@@ -669,7 +687,7 @@ def execute_pipeline(
                         dataset_id=request.dataset_id,
                         task=task,
                         algorithm=algorithm,
-                        target_column=target_column or "target",
+                        target_column=target_column,
                         test_size=test_size,
                         random_state=trainer_random_state,
                         model_name=model_name,

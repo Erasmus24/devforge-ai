@@ -1,4 +1,4 @@
-﻿import json
+import json
 import logging
 import re
 import uuid
@@ -36,6 +36,7 @@ from app.models.ml_training import (
 )
 from app.services.dataset_service import DatasetError
 from app.services.preprocessing_service import _load_dataframe
+from app.services.mlflow_tracking_service import log_training_run
 
 
 logger = logging.getLogger(__name__)
@@ -477,6 +478,80 @@ def train_model_on_dataframe(
             "The trained model could not be saved."
         ) from exc
 
+    # Track the locally persisted model in MLflow.
+    tracking_result = None
+    tracking_error = None
+
+    try:
+        tracking_result = log_training_run(
+            model=pipeline,
+            model_name=model_name,
+            params={
+                "task": request.task,
+                "algorithm": request.algorithm,
+                "target_column": request.target_column,
+                "test_size": request.test_size,
+                "random_state": request.random_state,
+                "dataset_id": request.dataset_id,
+                "model_id": model_id,
+                "train_rows": len(x_train),
+                "test_rows": len(x_test),
+                "feature_count": len(feature_columns),
+            },
+            metrics=_json_safe(metrics),
+            tags={
+                "dataset_id": request.dataset_id,
+                "model_id": model_id,
+                "task": request.task,
+                "algorithm": request.algorithm,
+                "source": "devforge_model_studio",
+            },
+        )
+
+    except Exception:
+        logger.exception(
+            "Model was saved locally, but MLflow tracking failed."
+        )
+        tracking_error = (
+            "The model was saved locally, but MLflow tracking failed. "
+            "Check the backend logs for details."
+        )
+
+    tracking_status = "logged" if tracking_result else "failed"
+
+    metadata.update({
+        "mlflow_run_id": (
+            tracking_result.get("run_id") if tracking_result else None
+        ),
+        "mlflow_model_uri": (
+            tracking_result.get("model_uri") if tracking_result else None
+        ),
+        "registered_model_name": (
+            tracking_result.get("registered_model_name")
+            if tracking_result else None
+        ),
+        "registered_model_version": (
+            tracking_result.get("registered_model_version")
+            if tracking_result else None
+        ),
+        "mlflow_tracking_status": tracking_status,
+        "mlflow_tracking_error": tracking_error,
+    })
+
+    try:
+        metadata_path.write_text(
+            json.dumps(
+                _json_safe(metadata),
+                indent=2,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
+    except Exception:
+        logger.exception(
+            "Could not update model metadata with MLflow tracking information."
+        )
+
     return ModelTrainingResponse(
         model_id=model_id,
         model_name=model_name,
@@ -489,7 +564,27 @@ def train_model_on_dataframe(
         metrics=_json_safe(metrics),
         artifact_filename=artifact_filename,
         created_at=created_at,
-        message="Model trained and saved successfully.",
+        message=(
+            "Model trained, saved, and tracked in MLflow successfully."
+            if tracking_result
+            else "Model trained and saved locally; MLflow tracking failed."
+        ),
+        mlflow_run_id=(
+            tracking_result.get("run_id") if tracking_result else None
+        ),
+        mlflow_model_uri=(
+            tracking_result.get("model_uri") if tracking_result else None
+        ),
+        registered_model_name=(
+            tracking_result.get("registered_model_name")
+            if tracking_result else None
+        ),
+        registered_model_version=(
+            tracking_result.get("registered_model_version")
+            if tracking_result else None
+        ),
+        mlflow_tracking_status=tracking_status,
+        mlflow_tracking_error=tracking_error,
     )
 
 

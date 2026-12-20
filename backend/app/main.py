@@ -11,6 +11,7 @@ from app.api.model_studio import router as model_studio_router
 from app.api.preprocessing import router as preprocessing_router
 from app.api.ml_training import router as ml_training_router
 from app.api.ml_pipeline import router as ml_pipeline_router
+from app.api.mlflow_tracking import router as mlflow_tracking_router
 
 from app.evaluation.store import initialize_evaluation_database
 from app.services.visual_workflow_store import (
@@ -19,6 +20,7 @@ from app.services.visual_workflow_store import (
 from app.services.dataset_service import ensure_storage_directory
 from app.services.preprocessing_service import ensure_processed_storage
 from app.services.ml_training_service import ensure_model_storage
+from app.services.mlflow_tracking_service import ensure_mlflow_storage
 
 
 app = FastAPI(
@@ -38,6 +40,7 @@ async def startup_event():
     ensure_storage_directory()
     ensure_processed_storage()
     ensure_model_storage()
+    ensure_mlflow_storage()
 
 
 app.add_middleware(
@@ -62,6 +65,7 @@ app.include_router(model_studio_router)
 app.include_router(preprocessing_router)
 app.include_router(ml_training_router)
 app.include_router(ml_pipeline_router)
+app.include_router(mlflow_tracking_router)
 
 
 @app.get("/")

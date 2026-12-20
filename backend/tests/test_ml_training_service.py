@@ -1,4 +1,4 @@
-﻿import json
+import json
 
 import joblib
 import numpy as np
@@ -48,6 +48,18 @@ def training_environment(tmp_path, monkeypatch):
             if dataset_id == "regression-dataset"
             else dataframe.copy()
         ),
+    )
+
+    # Keep existing training tests independent of the real MLflow database.
+    monkeypatch.setattr(
+        ml_training_service,
+        "log_training_run",
+        lambda **kwargs: {
+            "run_id": "test-mlflow-run-id",
+            "model_uri": "models:/test-model/1",
+            "registered_model_name": kwargs["model_name"],
+            "registered_model_version": "1",
+        },
     )
 
     return dataframe, regression_dataframe

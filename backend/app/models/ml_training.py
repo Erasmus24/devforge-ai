@@ -107,3 +107,11 @@ class ModelTrainingResponse(BaseModel):
     created_at: datetime
 
     message: str
+
+    # MLflow experiment tracking and model registry information.
+    mlflow_run_id: str | None = None
+    mlflow_model_uri: str | None = None
+    registered_model_name: str | None = None
+    registered_model_version: str | None = None
+    mlflow_tracking_status: Literal["logged", "failed"] = "failed"
+    mlflow_tracking_error: str | None = None

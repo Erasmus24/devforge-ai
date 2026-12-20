@@ -165,6 +165,96 @@ def test_pipeline_executes_connected_classification_graph(
 
     assert captured["request"].task == "classification"
     assert captured["request"].algorithm == "decision_tree"
+    assert captured["request"].target_column == "target"
+
+
+def test_trainer_target_column_overrides_classification_target(
+    monkeypatch,
+    sample_dataframe,
+):
+    dataframe = sample_dataframe.copy(deep=True)
+    dataframe["trainer_target"] = [
+        "A", "B", "A", "B", "A", "B", "A", "B",
+    ]
+
+    request = make_request()
+    trainer = next(
+        node for node in request.nodes if node.id == "trainer-1"
+    )
+    trainer.data.config["target_column"] = "trainer_target"
+
+    captured = {}
+
+    monkeypatch.setattr(
+        ml_pipeline_service,
+        "_read_dataframe",
+        lambda dataset_id: dataframe.copy(deep=True),
+    )
+
+    def fake_train(training_request, training_dataframe):
+        captured["request"] = training_request
+        return make_training_response()
+
+    monkeypatch.setattr(
+        ml_pipeline_service,
+        "train_model_on_dataframe",
+        fake_train,
+    )
+
+    result = ml_pipeline_service.execute_pipeline(request)
+
+    assert result.status == "completed"
+    assert captured["request"].target_column == "trainer_target"
+
+
+def test_trainer_requires_explicit_target_column(
+    monkeypatch,
+    sample_dataframe,
+):
+    request = make_request()
+
+    dataset = next(
+        node for node in request.nodes if node.id == "dataset-1"
+    )
+    dataset.data.config.pop("target_column", None)
+
+    classification = next(
+        node for node in request.nodes
+        if node.id == "classification-1"
+    )
+    classification.data.config["target_column"] = ""
+
+    trainer = next(
+        node for node in request.nodes if node.id == "trainer-1"
+    )
+    trainer.data.config.pop("target_column", None)
+
+    monkeypatch.setattr(
+        ml_pipeline_service,
+        "_read_dataframe",
+        lambda dataset_id: sample_dataframe.copy(deep=True),
+    )
+
+    def unexpected_training(*args, **kwargs):
+        pytest.fail("Training must not start without a target column.")
+
+    monkeypatch.setattr(
+        ml_pipeline_service,
+        "train_model_on_dataframe",
+        unexpected_training,
+    )
+
+    result = ml_pipeline_service.execute_pipeline(request)
+
+    assert result.status == "failed"
+
+    trainer_result = next(
+        node for node in result.node_results
+        if node.node_id == "trainer-1"
+    )
+
+    assert trainer_result.status == "failed"
+    assert "Select a target column" in trainer_result.message
 
 
 def test_pipeline_rejects_cyclic_graph():
