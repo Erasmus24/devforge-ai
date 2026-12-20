@@ -41,6 +41,7 @@ type MLNodeData = {
   icon: string;
   color: string;
   config: Record<string, string>;
+  executionStatus?: "completed" | "failed" | "skipped";
 };
 
 type MLNode = Node<MLNodeData, "mlNode">;
@@ -139,6 +140,31 @@ type ExecutionResult =
       data: DatasetSplitResult;
     };
 
+type PipelineNodeExecutionResult = {
+  node_id: string;
+  node_type: string;
+  label: string;
+  status: "completed" | "failed" | "skipped";
+  message: string;
+  details: Record<string, unknown>;
+  started_at: string | null;
+  completed_at: string | null;
+};
+
+type PipelineExecutionResponse = {
+  execution_id: string;
+  status: "completed" | "failed";
+  dataset_id: string;
+  execution_order: string[];
+  node_results: PipelineNodeExecutionResult[];
+  logs: string[];
+  model: Record<string, unknown> | null;
+  metrics: Record<string, unknown>;
+  started_at: string;
+  completed_at: string;
+  message: string;
+};
+
 /*
  * Maps React Flow node ID prefixes to backend operations.
  *
@@ -197,7 +223,7 @@ const nodeTemplates: NodeTemplate[] = [
     category: "Data",
     icon: "\u{1F4C1}",
     color: "#0891b2",
-    config: { filename: "dataset.csv", target_column: "target" },
+    config: { filename: "dataset.csv" },
   },
   {
     type: "preview",
@@ -288,7 +314,7 @@ const nodeTemplates: NodeTemplate[] = [
     category: "Models",
     icon: "🎯",
     color: "#059669",
-    config: { algorithm: "random_forest" },
+    config: { algorithm: "random_forest", target_column: "" },
   },
   {
     type: "regression",
@@ -297,7 +323,7 @@ const nodeTemplates: NodeTemplate[] = [
     category: "Models",
     icon: "📈",
     color: "#059669",
-    config: { algorithm: "random_forest" },
+    config: { algorithm: "random_forest", target_column: "" },
   },
   {
     type: "clustering",
@@ -531,6 +557,35 @@ function ModelNode({ data, selected }: NodeProps<MLNode>) {
         >
           {data.category}
         </div>
+
+        {data.executionStatus && (
+          <div
+            style={{
+              display: "inline-block",
+              marginTop: 8,
+              marginLeft: 6,
+              padding: "3px 7px",
+              borderRadius: 5,
+              background:
+                data.executionStatus === "completed"
+                  ? "rgba(16,185,129,0.14)"
+                  : data.executionStatus === "failed"
+                    ? "rgba(239,68,68,0.14)"
+                    : "rgba(245,158,11,0.14)",
+              color:
+                data.executionStatus === "completed"
+                  ? "#34d399"
+                  : data.executionStatus === "failed"
+                    ? "#f87171"
+                    : "#fbbf24",
+              fontSize: 9,
+              fontWeight: 700,
+              textTransform: "uppercase",
+            }}
+          >
+            {data.executionStatus}
+          </div>
+        )}
       </div>
 
       <Handle
@@ -1351,6 +1406,11 @@ function ModelStudioEditor() {
   const [executionResult, setExecutionResult] =
     useState<ExecutionResult | null>(null);
 
+  const [isPipelineExecuting, setIsPipelineExecuting] = useState(false);
+  const [pipelineExecutionError, setPipelineExecutionError] = useState("");
+  const [pipelineExecution, setPipelineExecution] =
+    useState<PipelineExecutionResponse | null>(null);
+
   const { screenToFlowPosition, fitView } = useReactFlow();
 
   const selectedNode = useMemo(
@@ -1638,6 +1698,8 @@ function ModelStudioEditor() {
     setAttachedDataset(null);
     setExecutionResult(null);
     setExecutionError("");
+    setPipelineExecution(null);
+    setPipelineExecutionError("");
   };
 
   const clearPipeline = () => {
@@ -1655,6 +1717,8 @@ function ModelStudioEditor() {
     setAttachedDataset(null);
     setExecutionResult(null);
     setExecutionError("");
+    setPipelineExecution(null);
+    setPipelineExecutionError("");
   };
 
   /* ------------------------------------------------------------------------ */
@@ -1869,6 +1933,114 @@ function ModelStudioEditor() {
     }
   };
 
+  /* ------------------------------------------------------------------------ */
+  /* Full pipeline execution                                                  */
+  /* ------------------------------------------------------------------------ */
+
+  const executePipeline = async () => {
+    if (isPipelineExecuting) return;
+
+    if (!attachedDataset) {
+      setPipelineExecutionError(
+        "Connect a dataset using Dataset Manager before executing the pipeline."
+      );
+      setPipelineExecution(null);
+      return;
+    }
+
+    if (nodes.length === 0) {
+      setPipelineExecutionError("Add pipeline nodes before execution.");
+      setPipelineExecution(null);
+      return;
+    }
+
+    const requestBody = {
+      dataset_id: attachedDataset.dataset_id,
+      nodes: nodes.map((node) => ({
+        id: node.id,
+        type: node.type || "mlNode",
+        data: {
+          type: node.id.split("-")[0],
+          label: node.data.label,
+          description: node.data.description,
+          category: node.data.category,
+          config: node.data.config,
+        },
+      })),
+      edges: edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+      })),
+    };
+
+    setIsPipelineExecuting(true);
+    setPipelineExecutionError("");
+    setPipelineExecution(null);
+
+    setNodes((currentNodes) =>
+      currentNodes.map((node) => ({
+        ...node,
+        data: { ...node.data, executionStatus: undefined },
+      }))
+    );
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/ai/model-studio/pipeline/execute`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(requestBody),
+        }
+      );
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        const detail =
+          typeof body.detail === "string"
+            ? body.detail
+            : "Pipeline execution request failed.";
+        throw new Error(detail);
+      }
+
+      const result = body as PipelineExecutionResponse;
+
+      setPipelineExecution(result);
+
+      const statusByNode = new Map(
+        result.node_results.map((item) => [item.node_id, item.status])
+      );
+
+      setNodes((currentNodes) =>
+        currentNodes.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            executionStatus: statusByNode.get(node.id),
+          },
+        }))
+      );
+
+      setSaveMessage(
+        result.status === "completed"
+          ? "Pipeline execution completed"
+          : "Pipeline execution failed"
+      );
+
+      window.setTimeout(() => setSaveMessage(""), 4000);
+    } catch (error) {
+      setPipelineExecutionError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected pipeline execution error occurred."
+      );
+    } finally {
+      setIsPipelineExecuting(false);
+    }
+  };
+
   return (
     <div
       style={{
@@ -1954,6 +2126,30 @@ function ModelStudioEditor() {
 
           <button onClick={clearPipeline} style={secondaryButton}>
             Clear
+          </button>
+
+          <button
+            onClick={() => void executePipeline()}
+            disabled={!attachedDataset || isPipelineExecuting || nodes.length === 0}
+            style={{
+              ...primaryButton,
+              background: "#0e7490",
+              opacity:
+                !attachedDataset || isPipelineExecuting || nodes.length === 0
+                  ? 0.5
+                  : 1,
+              cursor:
+                !attachedDataset || isPipelineExecuting || nodes.length === 0
+                  ? "not-allowed"
+                  : "pointer",
+            }}
+            title={
+              attachedDataset
+                ? "Execute the complete connected machine learning pipeline"
+                : "Connect a dataset first"
+            }
+          >
+            {isPipelineExecuting ? "Executing pipeline..." : "Run full pipeline"}
           </button>
 
           <button onClick={savePipeline} style={primaryButton}>
@@ -2392,7 +2588,8 @@ function ModelStudioEditor() {
                     key !== "operation" &&
                     key !== "train_dataset_id" &&
                     key !== "test_dataset_id" &&
-                    key !== "dataset_id"
+                    key !== "dataset_id" &&
+                    key !== "target_column"
                 )
                 .map(([key, value]) => {
                   /*
@@ -2465,6 +2662,48 @@ function ModelStudioEditor() {
                     </div>
                   );
                 })}
+
+              {(selectedNode.id.startsWith("classification-") ||
+                selectedNode.id.startsWith("regression-")) && (
+                <div style={{ marginBottom: 15 }}>
+                  <PropertyLabel>Target Column</PropertyLabel>
+                  <select
+                    value={
+                      attachedDataset?.profile.columns.some(
+                        (column) =>
+                          column.name === selectedNode.data.config.target_column
+                      )
+                        ? selectedNode.data.config.target_column
+                        : ""
+                    }
+                    onChange={(event) =>
+                      updateNodeConfig("target_column", event.target.value)
+                    }
+                    style={propertyInput}
+                  >
+                    <option value="" disabled>
+                      Select a target column
+                    </option>
+                    {(attachedDataset?.profile.columns || []).map((column) => (
+                      <option key={column.name} value={column.name}>
+                        {column.name} ({column.data_type})
+                      </option>
+                    ))}
+                  </select>
+                  <div
+                    style={{
+                      color: "#64748b",
+                      fontSize: 9,
+                      marginTop: 5,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Select the dataset column the model should predict.
+                    {!attachedDataset &&
+                      " Attach a dataset to see available columns."}
+                  </div>
+                </div>
+              )}
 
               {selectedNode.data.config.train_dataset_id && (
                 <div
@@ -2727,6 +2966,266 @@ function ModelStudioEditor() {
                 Select a component on the canvas to view and edit its
                 properties.
               </div>
+            </div>
+          )}
+
+          {/* Full pipeline execution report */}
+          {(pipelineExecution || pipelineExecutionError || isPipelineExecuting) && (
+            <div
+              style={{
+                marginTop: 18,
+                padding: 12,
+                border: "1px solid #164e63",
+                background: "rgba(8,145,178,0.08)",
+                borderRadius: 8,
+              }}
+            >
+              <div
+                style={{
+                  color: "#67e8f9",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  marginBottom: 9,
+                }}
+              >
+                FULL PIPELINE EXECUTION
+              </div>
+
+              {isPipelineExecuting && (
+                <div style={{ color: "#67e8f9", fontSize: 11 }}>
+                  Executing connected nodes. Please wait...
+                </div>
+              )}
+
+              {pipelineExecutionError && (
+                <div
+                  style={{
+                    padding: 9,
+                    borderRadius: 6,
+                    border: "1px solid #7f1d1d",
+                    background: "rgba(127,29,29,0.16)",
+                    color: "#fca5a5",
+                    fontSize: 10,
+                    lineHeight: 1.5,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {pipelineExecutionError}
+                </div>
+              )}
+
+              {pipelineExecution && (
+                <>
+                  <div
+                    style={{
+                      color:
+                        pipelineExecution.status === "completed"
+                          ? "#34d399"
+                          : "#f87171",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      marginBottom: 7,
+                    }}
+                  >
+                    {pipelineExecution.status.toUpperCase()}
+                  </div>
+
+                  <div
+                    style={{
+                      color: "#cbd5e1",
+                      fontSize: 10,
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {pipelineExecution.message}
+                  </div>
+
+                  <div
+                    style={{
+                      color: "#94a3b8",
+                      fontSize: 9,
+                      marginTop: 8,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    Execution ID: {pipelineExecution.execution_id}
+                  </div>
+
+                  {pipelineExecution.model && (
+                    <div
+                      style={{
+                        marginTop: 12,
+                        padding: 9,
+                        border: "1px solid #14532d",
+                        borderRadius: 6,
+                        background: "rgba(20,83,45,0.14)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          color: "#86efac",
+                          fontSize: 10,
+                          fontWeight: 700,
+                        }}
+                      >
+                        TRAINED MODEL
+                      </div>
+                      <div
+                        style={{
+                          color: "#e2e8f0",
+                          fontSize: 10,
+                          marginTop: 6,
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {String(
+                          pipelineExecution.model.model_name ??
+                          pipelineExecution.model.model_id ??
+                          "Model artifact created"
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {Object.keys(pipelineExecution.metrics).length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <div
+                        style={{
+                          color: "#67e8f9",
+                          fontSize: 10,
+                          fontWeight: 700,
+                          marginBottom: 6,
+                        }}
+                      >
+                        MODEL METRICS
+                      </div>
+
+                      {Object.entries(pipelineExecution.metrics).map(
+                        ([key, value]) => (
+                          <div
+                            key={key}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              padding: "5px 0",
+                              borderBottom: "1px solid #1e293b",
+                              fontSize: 9,
+                            }}
+                          >
+                            <span style={{ color: "#94a3b8" }}>{key}</span>
+                            <span
+                              style={{
+                                color: "#e2e8f0",
+                                textAlign: "right",
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              {typeof value === "number"
+                                ? value.toFixed(4)
+                                : JSON.stringify(value)}
+                            </span>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: 12 }}>
+                    <div
+                      style={{
+                        color: "#67e8f9",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        marginBottom: 7,
+                      }}
+                    >
+                      NODE EXECUTION RESULTS
+                    </div>
+
+                    {pipelineExecution.node_results.map((item) => (
+                      <div
+                        key={item.node_id}
+                        style={{
+                          padding: 8,
+                          marginBottom: 6,
+                          borderRadius: 6,
+                          background: "#0b111b",
+                          border: "1px solid #263344",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: 6,
+                            fontSize: 9,
+                            fontWeight: 700,
+                          }}
+                        >
+                          <span style={{ color: "#e2e8f0" }}>
+                            {item.label}
+                          </span>
+                          <span
+                            style={{
+                              color:
+                                item.status === "completed"
+                                  ? "#34d399"
+                                  : item.status === "failed"
+                                    ? "#f87171"
+                                    : "#fbbf24",
+                            }}
+                          >
+                            {item.status.toUpperCase()}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            color: "#94a3b8",
+                            fontSize: 9,
+                            lineHeight: 1.5,
+                            marginTop: 5,
+                          }}
+                        >
+                          {item.message}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {pipelineExecution.logs.length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <div
+                        style={{
+                          color: "#67e8f9",
+                          fontSize: 10,
+                          fontWeight: 700,
+                          marginBottom: 6,
+                        }}
+                      >
+                        EXECUTION LOGS
+                      </div>
+                      <div
+                        style={{
+                          maxHeight: 180,
+                          overflowY: "auto",
+                          padding: 8,
+                          borderRadius: 6,
+                          background: "#080b12",
+                          color: "#94a3b8",
+                          fontSize: 9,
+                          lineHeight: 1.7,
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {pipelineExecution.logs.map((log, index) => (
+                          <div key={`${index}-${log}`}>{log}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
