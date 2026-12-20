@@ -216,3 +216,269 @@ def list_model_versions(model_name: str) -> list[dict[str, Any]]:
         }
         for version in versions
     ]
+from typing import Literal
+
+
+ModelAlias = Literal["candidate", "champion"]
+
+
+def _validate_model_alias(alias: str) -> None:
+    if alias not in {"candidate", "champion"}:
+        raise ValueError(
+            "Alias must be either 'candidate' or 'champion'."
+        )
+
+
+def _model_version_to_dict(version: Any) -> dict[str, Any]:
+    return {
+        "name": version.name,
+        "version": str(version.version),
+        "run_id": version.run_id,
+        "status": version.status,
+        "source": version.source,
+        "description": version.description,
+        "creation_timestamp": version.creation_timestamp,
+        "last_updated_timestamp": version.last_updated_timestamp,
+        "aliases": list(getattr(version, "aliases", []) or []),
+        "tags": dict(version.tags or {}),
+    }
+
+
+def get_registered_model_details(
+    model_name: str,
+) -> dict[str, Any]:
+    """Retrieve complete metadata for a registered model."""
+    client = get_mlflow_client()
+    model = client.get_registered_model(model_name)
+
+    versions = client.search_model_versions(
+        filter_string=f"name='{model_name}'",
+        max_results=1000,
+    )
+
+    # Sort locally because MLflow 3.18.2 does not support
+    # ordering model-version searches by the version field.
+    versions = sorted(
+        versions,
+        key=lambda item: int(item.version),
+        reverse=True,
+    )
+
+    return {
+        "name": model.name,
+        "description": model.description,
+        "creation_timestamp": model.creation_timestamp,
+        "last_updated_timestamp": model.last_updated_timestamp,
+        "aliases": {
+            alias: str(version)
+            for alias, version in (model.aliases or {}).items()
+        },
+        "tags": dict(model.tags or {}),
+        "versions": [
+            _model_version_to_dict(version)
+            for version in versions
+        ],
+    }
+
+
+
+def get_model_version_details(
+    model_name: str,
+    version: str,
+) -> dict[str, Any]:
+    """Retrieve detailed metadata for one model version."""
+    client = get_mlflow_client()
+    model_version = client.get_model_version(
+        name=model_name,
+        version=version,
+    )
+
+    return _model_version_to_dict(model_version)
+
+
+def set_model_alias(
+    model_name: str,
+    alias: str,
+    version: str,
+) -> dict[str, Any]:
+    """Assign candidate or champion to a ready model version."""
+    _validate_model_alias(alias)
+
+    client = get_mlflow_client()
+
+    model_version = client.get_model_version(
+        name=model_name,
+        version=version,
+    )
+
+    if model_version.status != "READY":
+        raise ValueError(
+            f"Model version {version} is not READY "
+            "and cannot be promoted."
+        )
+
+    client.set_registered_model_alias(
+        name=model_name,
+        alias=alias,
+        version=str(version),
+    )
+
+    updated_version = client.get_model_version_by_alias(
+        name=model_name,
+        alias=alias,
+    )
+
+    return {
+        "model_name": model_name,
+        "alias": alias,
+        "version": str(updated_version.version),
+        "status": "assigned",
+    }
+
+
+def delete_model_alias(
+    model_name: str,
+    alias: str,
+) -> dict[str, str]:
+    """Remove a candidate or champion alias."""
+    _validate_model_alias(alias)
+
+    client = get_mlflow_client()
+    model = client.get_registered_model(model_name)
+
+    if alias not in (model.aliases or {}):
+        raise ValueError(
+            f"Alias '{alias}' is not assigned to model '{model_name}'."
+        )
+
+    client.delete_registered_model_alias(
+        name=model_name,
+        alias=alias,
+    )
+
+    return {
+        "model_name": model_name,
+        "alias": alias,
+        "status": "deleted",
+    }
+
+
+def update_model_description(
+    model_name: str,
+    description: str,
+) -> dict[str, Any]:
+    """Update the registered model description."""
+    client = get_mlflow_client()
+
+    model = client.update_registered_model(
+        name=model_name,
+        description=description,
+    )
+
+    return {
+        "name": model.name,
+        "description": model.description,
+    }
+
+
+def update_model_version_description(
+    model_name: str,
+    version: str,
+    description: str,
+) -> dict[str, Any]:
+    """Update the description of an individual model version."""
+    client = get_mlflow_client()
+
+    model_version = client.update_model_version(
+        name=model_name,
+        version=version,
+        description=description,
+    )
+
+    return _model_version_to_dict(model_version)
+
+
+def set_model_tag(
+    model_name: str,
+    key: str,
+    value: str,
+) -> dict[str, str]:
+    """Set a registered model tag."""
+    client = get_mlflow_client()
+
+    client.set_registered_model_tag(
+        name=model_name,
+        key=key,
+        value=value,
+    )
+
+    return {
+        "model_name": model_name,
+        "key": key,
+        "value": value,
+    }
+
+
+def delete_model_tag(
+    model_name: str,
+    key: str,
+) -> dict[str, str]:
+    """Delete a registered model tag."""
+    client = get_mlflow_client()
+
+    client.delete_registered_model_tag(
+        name=model_name,
+        key=key,
+    )
+
+    return {
+        "model_name": model_name,
+        "key": key,
+        "status": "deleted",
+    }
+
+
+def set_model_version_tag(
+    model_name: str,
+    version: str,
+    key: str,
+    value: str,
+) -> dict[str, str]:
+    """Set a tag on an individual model version."""
+    client = get_mlflow_client()
+
+    client.set_model_version_tag(
+        name=model_name,
+        version=version,
+        key=key,
+        value=value,
+    )
+
+    return {
+        "model_name": model_name,
+        "version": str(version),
+        "key": key,
+        "value": value,
+    }
+
+
+def delete_model_version_tag(
+    model_name: str,
+    version: str,
+    key: str,
+) -> dict[str, str]:
+    """Delete a tag from an individual model version."""
+    client = get_mlflow_client()
+
+    client.delete_model_version_tag(
+        name=model_name,
+        version=version,
+        key=key,
+    )
+
+    return {
+        "model_name": model_name,
+        "version": str(version),
+        "key": key,
+        "status": "deleted",
+    }

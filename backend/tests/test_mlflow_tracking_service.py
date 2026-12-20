@@ -136,3 +136,171 @@ def test_log_training_run_registers_model_and_records_metadata(
     assert len(versions) == 1
     assert versions[0]["version"] == 1
     assert versions[0]["run_id"] == result["run_id"]
+def _create_registered_test_version(model_name):
+    features = np.array([
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [0.2, 0.8],
+        [0.8, 0.2],
+        [0.1, 0.9],
+        [0.9, 0.1],
+    ])
+    target = np.array([0, 1, 0, 1, 0, 1])
+
+    model = Pipeline([
+        ("scaler", StandardScaler()),
+        ("classifier", LogisticRegression(random_state=42)),
+    ])
+    model.fit(features, target)
+
+    return tracking.log_training_run(
+        model=model,
+        model_name=model_name,
+        params={"task": "classification"},
+        metrics={"accuracy": 1.0},
+        tags={"source": "lifecycle_test"},
+    )
+
+
+def test_model_registry_lifecycle_and_rollback(isolated_mlflow):
+    model_name = "devforge-lifecycle-test"
+
+    first = _create_registered_test_version(model_name)
+    second = _create_registered_test_version(model_name)
+
+    version_one = first["registered_model_version"]
+    version_two = second["registered_model_version"]
+
+    assert version_one == "1"
+    assert version_two == "2"
+
+    # Verify model and version detail retrieval.
+    details = tracking.get_registered_model_details(model_name)
+
+    assert details["name"] == model_name
+    assert len(details["versions"]) == 2
+
+    version_details = tracking.get_model_version_details(
+        model_name,
+        version_two,
+    )
+    assert version_details["version"] == version_two
+    assert version_details["status"] == "READY"
+
+    # Assign candidate and champion aliases.
+    candidate = tracking.set_model_alias(
+        model_name,
+        "candidate",
+        version_two,
+    )
+    assert candidate["version"] == version_two
+
+    champion = tracking.set_model_alias(
+        model_name,
+        "champion",
+        version_two,
+    )
+    assert champion["version"] == version_two
+
+    # Roll back by reassigning champion to the previous READY version.
+    rollback = tracking.set_model_alias(
+        model_name,
+        "champion",
+        version_one,
+    )
+    assert rollback["version"] == version_one
+
+    details = tracking.get_registered_model_details(model_name)
+    assert details["aliases"]["candidate"] == version_two
+    assert details["aliases"]["champion"] == version_one
+
+    # Update model and version descriptions.
+    model_description = tracking.update_model_description(
+        model_name,
+        "DevForge lifecycle integration test model.",
+    )
+    assert model_description["description"] == (
+        "DevForge lifecycle integration test model."
+    )
+
+    version_description = tracking.update_model_version_description(
+        model_name,
+        version_two,
+        "Candidate version for lifecycle testing.",
+    )
+    assert version_description["description"] == (
+        "Candidate version for lifecycle testing."
+    )
+
+    # Create and retrieve model/version tags.
+    tracking.set_model_tag(model_name, "environment", "test")
+    tracking.set_model_version_tag(
+        model_name,
+        version_two,
+        "approval",
+        "pending",
+    )
+
+    details = tracking.get_registered_model_details(model_name)
+    assert details["tags"]["environment"] == "test"
+
+    version_details = tracking.get_model_version_details(
+        model_name,
+        version_two,
+    )
+    assert version_details["tags"]["approval"] == "pending"
+
+    # Delete tags and aliases.
+    tracking.delete_model_tag(model_name, "environment")
+    tracking.delete_model_version_tag(
+        model_name,
+        version_two,
+        "approval",
+    )
+    tracking.delete_model_alias(model_name, "candidate")
+
+    details = tracking.get_registered_model_details(model_name)
+    assert "environment" not in details["tags"]
+    assert "candidate" not in details["aliases"]
+    assert details["aliases"]["champion"] == version_one
+
+    version_details = tracking.get_model_version_details(
+        model_name,
+        version_two,
+    )
+    assert "approval" not in version_details["tags"]
+
+
+def test_model_alias_rejects_unsupported_alias(isolated_mlflow):
+    with pytest.raises(ValueError, match="candidate.*champion"):
+        tracking.set_model_alias(
+            "unused-model",
+            "production",
+            "1",
+        )
+
+
+def test_model_alias_rejects_non_ready_version(
+    isolated_mlflow,
+    monkeypatch,
+):
+    class FakeClient:
+        def get_model_version(self, name, version):
+            return type(
+                "ModelVersion",
+                (),
+                {"status": "PENDING"},
+            )()
+
+    monkeypatch.setattr(
+        tracking,
+        "get_mlflow_client",
+        lambda: FakeClient(),
+    )
+
+    with pytest.raises(ValueError, match="not READY"):
+        tracking.set_model_alias(
+            "pending-model",
+            "champion",
+            "1",
+        )

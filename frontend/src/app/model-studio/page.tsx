@@ -3403,7 +3403,11 @@ type TrackingVersion = {
   status: string;
   current_stage: string;
   source: string;
+  description?: string | null;
   creation_timestamp?: number;
+  last_updated_timestamp?: number;
+  aliases?: string[];
+  tags?: Record<string, string>;
 };
 
 type TrackingModel = {
@@ -3412,9 +3416,27 @@ type TrackingModel = {
   latest_versions: TrackingVersion[];
 };
 
-async function trackingRequest<T>(path: string): Promise<T> {
+type TrackingModelDetails = {
+  name: string;
+  description: string | null;
+  creation_timestamp?: number;
+  last_updated_timestamp?: number;
+  aliases: Record<string, string>;
+  tags: Record<string, string>;
+  versions: TrackingVersion[];
+};
+
+async function trackingRequest<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     cache: "no-store",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
   });
 
   if (!response.ok) {
@@ -3422,6 +3444,10 @@ async function trackingRequest<T>(path: string): Promise<T> {
     throw new Error(
       body?.detail || `Request failed (${response.status})`
     );
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return response.json() as Promise<T>;
@@ -3487,6 +3513,21 @@ function ExperimentTrackingPanel() {
   const [error, setError] = useState("");
   const [versionError, setVersionError] = useState("");
   const [lastUpdated, setLastUpdated] = useState("");
+
+  // Model Registry lifecycle state
+  const [modelDetails, setModelDetails] =
+    useState<TrackingModelDetails | null>(null);
+  const [registryBusy, setRegistryBusy] = useState("");
+  const [registryMessage, setRegistryMessage] = useState("");
+  const [registryError, setRegistryError] = useState("");
+  const [modelDescriptionDraft, setModelDescriptionDraft] = useState("");
+  const [modelTagKey, setModelTagKey] = useState("");
+  const [modelTagValue, setModelTagValue] = useState("");
+  const [versionDescriptionDrafts, setVersionDescriptionDrafts] =
+    useState<Record<string, string>>({});
+  const [versionTagDrafts, setVersionTagDrafts] = useState<
+    Record<string, { key: string; value: string }>
+  >({});
 
   const loadRuns = useCallback(async (experimentId: string) => {
     if (!experimentId) {
@@ -3557,31 +3598,212 @@ function ExperimentTrackingPanel() {
     }
   };
 
+  const loadModelDetails = async (modelName: string) => {
+    const result = await trackingRequest<TrackingModelDetails>(
+      `/api/ai/model-studio/mlflow/models/${encodeURIComponent(modelName)}/details`
+    );
+
+    setModelDetails(result);
+    setVersions(result.versions || []);
+    setModelDescriptionDraft(result.description || "");
+    setVersionDescriptionDrafts(
+      Object.fromEntries(
+        (result.versions || []).map((version) => [
+          version.version,
+          version.description || "",
+        ])
+      )
+    );
+  };
+
   const handleModelClick = async (modelName: string) => {
     if (expandedModel === modelName) {
       setExpandedModel("");
       setVersions([]);
+      setModelDetails(null);
+      setVersionError("");
+      setRegistryMessage("");
+      setRegistryError("");
       return;
     }
 
     setExpandedModel(modelName);
     setVersions([]);
+    setModelDetails(null);
     setVersionError("");
+    setRegistryMessage("");
+    setRegistryError("");
     setVersionsLoading(true);
 
     try {
-      const result = await trackingRequest<TrackingVersion[]>(
-        `/api/ai/model-studio/mlflow/models/${encodeURIComponent(modelName)}/versions`
-      );
-      setVersions(result);
+      await loadModelDetails(modelName);
     } catch (err) {
       setVersionError(
-        err instanceof Error ? err.message : "Could not load model versions."
+        err instanceof Error ? err.message : "Could not load model details."
       );
     } finally {
       setVersionsLoading(false);
     }
   };
+
+  const runRegistryAction = async (
+    actionKey: string,
+    successMessage: string,
+    operation: () => Promise<unknown>
+  ) => {
+    if (!expandedModel) return;
+
+    setRegistryBusy(actionKey);
+    setRegistryMessage("");
+    setRegistryError("");
+
+    try {
+      await operation();
+      await loadModelDetails(expandedModel);
+
+      const refreshedModels = await trackingRequest<TrackingModel[]>(
+        "/api/ai/model-studio/mlflow/models"
+      );
+      setModels(refreshedModels);
+      setRegistryMessage(successMessage);
+    } catch (err) {
+      setRegistryError(
+        err instanceof Error ? err.message : "The registry action failed."
+      );
+    } finally {
+      setRegistryBusy("");
+    }
+  };
+
+  const assignModelAlias = (alias: "candidate" | "champion", version: string) =>
+    runRegistryAction(
+      `${alias}-${version}`,
+      `${alias === "champion" ? "Champion" : "Candidate"} assigned to version ${version}.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/aliases/${alias}`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ version }),
+          }
+        )
+    );
+
+  const removeModelAlias = (alias: "candidate" | "champion") =>
+    runRegistryAction(
+      `remove-${alias}`,
+      `${alias === "champion" ? "Champion" : "Candidate"} alias removed.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/aliases/${alias}`,
+          { method: "DELETE" }
+        )
+    );
+
+  const saveModelDescription = () =>
+    runRegistryAction(
+      "model-description",
+      "Model description updated.",
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/description`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({ description: modelDescriptionDraft }),
+          }
+        )
+    );
+
+  const saveVersionDescription = (version: string) =>
+    runRegistryAction(
+      `version-description-${version}`,
+      `Version ${version} description updated.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/versions/${encodeURIComponent(version)}/description`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              description: versionDescriptionDrafts[version] || "",
+            }),
+          }
+        )
+    );
+
+  const saveModelTag = () => {
+    const key = modelTagKey.trim();
+    if (!key) {
+      setRegistryError("Enter a tag key before saving.");
+      return;
+    }
+
+    void runRegistryAction(
+      "model-tag",
+      `Model tag '${key}' saved.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/tags`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ key, value: modelTagValue }),
+          }
+        )
+    ).then(() => {
+      setModelTagKey("");
+      setModelTagValue("");
+    });
+  };
+
+  const deleteModelTag = (key: string) =>
+    runRegistryAction(
+      `delete-model-tag-${key}`,
+      `Model tag '${key}' deleted.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/tags/${encodeURIComponent(key)}`,
+          { method: "DELETE" }
+        )
+    );
+
+  const saveVersionTag = (
+    version: string,
+    key: string,
+    value: string
+  ) => {
+    if (!key.trim()) {
+      setRegistryError("Enter a version tag key before saving.");
+      return;
+    }
+
+    void runRegistryAction(
+      `version-tag-${version}`,
+      `Tag saved on version ${version}.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/versions/${encodeURIComponent(version)}/tags`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ key: key.trim(), value }),
+          }
+        )
+    ).then(() => {
+      setVersionTagDrafts((current) => ({
+        ...current,
+        [version]: { key: "", value: "" },
+      }));
+    });
+  };
+
+  const deleteVersionTag = (version: string, key: string) =>
+    runRegistryAction(
+      `delete-version-tag-${version}-${key}`,
+      `Tag '${key}' deleted from version ${version}.`,
+      () =>
+        trackingRequest(
+          `/api/ai/model-studio/mlflow/models/${encodeURIComponent(expandedModel)}/versions/${encodeURIComponent(version)}/tags/${encodeURIComponent(key)}`,
+          { method: "DELETE" }
+        )
+    );
 
   const selectedExperimentName =
     experiments.find(
@@ -3962,133 +4184,737 @@ function ExperimentTrackingPanel() {
                 Registered models and their version history
               </div>
 
+              {registryMessage && (
+                <div style={{
+                  padding: 10,
+                  marginBottom: 12,
+                  borderRadius: 7,
+                  background: "rgba(6,95,70,0.18)",
+                  border: "1px solid #065f46",
+                  color: "#6ee7b7",
+                  fontSize: 10,
+                }}>
+                  {registryMessage}
+                </div>
+              )}
+
+              {registryError && (
+                <div style={{
+                  padding: 10,
+                  marginBottom: 12,
+                  borderRadius: 7,
+                  background: "rgba(127,29,29,0.18)",
+                  border: "1px solid #7f1d1d",
+                  color: "#fca5a5",
+                  fontSize: 10,
+                }}>
+                  {registryError}
+                </div>
+              )}
+
               {models.length === 0 ? (
-                <div
-                  style={{
-                    padding: "25px 10px",
-                    textAlign: "center",
-                    color: "#64748b",
-                    fontSize: 11,
-                  }}
-                >
-                  No registered models yet.
+                <div style={{
+                  padding: "25px 10px",
+                  textAlign: "center",
+                  color: "#64748b",
+                  fontSize: 11,
+                }}>
+                  No registered models yet. Train and register a model in Model Studio.
                 </div>
               ) : (
                 <div style={{ display: "grid", gap: 9 }}>
-                  {models.map((model) => (
-                    <div
-                      key={model.name}
-                      style={{
-                        border: "1px solid #263449",
-                        borderRadius: 8,
-                        padding: 11,
-                        background: "#080b12",
-                      }}
-                    >
-                      <button
-                        onClick={() => void handleModelClick(model.name)}
+                  {models.map((model) => {
+                    const isExpanded = expandedModel === model.name;
+
+                    const aliases = modelDetails?.name === model.name
+                      ? modelDetails.aliases || {}
+                      : {};
+
+                    const modelTags = modelDetails?.name === model.name
+                      ? modelDetails.tags || {}
+                      : {};
+
+                    const fieldStyle: React.CSSProperties = {
+                      width: "100%",
+                      boxSizing: "border-box",
+                      background: "#080b12",
+                      border: "1px solid #334155",
+                      borderRadius: 6,
+                      color: "#cbd5e1",
+                      padding: "8px 9px",
+                      fontSize: 10,
+                    };
+
+                    const actionStyle: React.CSSProperties = {
+                      border: "1px solid #334155",
+                      borderRadius: 6,
+                      background: "#111827",
+                      color: "#cbd5e1",
+                      padding: "6px 9px",
+                      fontSize: 9,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    };
+
+                    return (
+                      <div
+                        key={model.name}
                         style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: 10,
-                          width: "100%",
-                          border: 0,
-                          padding: 0,
-                          background: "transparent",
-                          color: "#67e8f9",
-                          textAlign: "left",
-                          fontWeight: 700,
-                          fontSize: 11,
-                          cursor: "pointer",
+                          border: "1px solid #263449",
+                          borderRadius: 8,
+                          padding: 11,
+                          background: "#080b12",
                         }}
                       >
-                        <span style={{ overflowWrap: "anywhere" }}>
-                          {model.name}
-                        </span>
-                        <span style={{ color: "#64748b" }}>
-                          {expandedModel === model.name ? "\u2212" : "+"}
-                        </span>
-                      </button>
+                        <button
+                          onClick={() => void handleModelClick(model.name)}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 10,
+                            width: "100%",
+                            border: 0,
+                            padding: 0,
+                            background: "transparent",
+                            color: "#67e8f9",
+                            textAlign: "left",
+                            fontWeight: 700,
+                            fontSize: 11,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span style={{ overflowWrap: "anywhere" }}>
+                            {model.name}
+                          </span>
+                          <span style={{ color: "#64748b" }}>
+                            {isExpanded ? "\u2212" : "+"}
+                          </span>
+                        </button>
 
-                      <div
-                        style={{
+                        <div style={{
                           color: "#64748b",
                           fontSize: 10,
                           marginTop: 7,
-                        }}
-                      >
-                        {model.latest_versions?.length || 0} latest version(s)
-                      </div>
+                        }}>
+                          {model.latest_versions?.length || 0} latest version(s)
+                        </div>
 
-                      {expandedModel === model.name && (
-                        <div style={{ marginTop: 12 }}>
-                          {versionsLoading ? (
-                            <div style={{ color: "#94a3b8", fontSize: 10 }}>
-                              Loading versions...
-                            </div>
-                          ) : versionError ? (
-                            <div style={{ color: "#fca5a5", fontSize: 10 }}>
-                              {versionError}
-                            </div>
-                          ) : versions.length === 0 ? (
-                            <div style={{ color: "#64748b", fontSize: 10 }}>
-                              No versions found.
-                            </div>
-                          ) : (
-                            versions.map((version) => (
-                              <div
-                                key={`${version.name}-${version.version}`}
-                                style={{
-                                  borderTop: "1px solid #1e293b",
-                                  paddingTop: 9,
-                                  marginTop: 9,
-                                  fontSize: 10,
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    gap: 8,
-                                  }}
-                                >
-                                  <strong style={{ color: "#e2e8f0" }}>
-                                    Version {version.version}
-                                  </strong>
-                                  <span style={{ color: "#34d399" }}>
-                                    {version.current_stage || version.status}
-                                  </span>
-                                </div>
-                                <div
-                                  style={{
-                                    color: "#64748b",
-                                    marginTop: 6,
-                                    overflowWrap: "anywhere",
-                                  }}
-                                >
-                                  Run: {version.run_id}
-                                </div>
-                                {version.creation_timestamp && (
-                                  <div
+                        {isExpanded && (
+                          <div style={{
+                            marginTop: 13,
+                            borderTop: "1px solid #1e293b",
+                            paddingTop: 12,
+                            display: "grid",
+                            gap: 15,
+                          }}>
+                            {versionsLoading ? (
+                              <div style={{ color: "#94a3b8", fontSize: 10 }}>
+                                Loading model details...
+                              </div>
+                            ) : versionError ? (
+                              <div style={{ color: "#fca5a5", fontSize: 10 }}>
+                                {versionError}
+                              </div>
+                            ) : modelDetails ? (
+                              <>
+                                {/* Model description */}
+                                <div>
+                                  <div style={{
+                                    ...smallLabel,
+                                    marginBottom: 8,
+                                  }}>
+                                    MODEL DESCRIPTION
+                                  </div>
+
+                                  <textarea
+                                    value={modelDescriptionDraft}
+                                    onChange={(event) =>
+                                      setModelDescriptionDraft(event.target.value)
+                                    }
+                                    rows={3}
+                                    maxLength={5000}
+                                    placeholder="Describe this registered model..."
                                     style={{
-                                      color: "#64748b",
-                                      marginTop: 4,
+                                      ...fieldStyle,
+                                      resize: "vertical",
+                                    }}
+                                  />
+
+                                  <button
+                                    disabled={!!registryBusy}
+                                    onClick={() => void saveModelDescription()}
+                                    style={{
+                                      ...actionStyle,
+                                      marginTop: 7,
+                                      color: "#67e8f9",
+                                      opacity: registryBusy ? 0.5 : 1,
                                     }}
                                   >
-                                    Created:{" "}
-                                    {formatTrackingDate(
-                                      version.creation_timestamp
+                                    {registryBusy === "model-description"
+                                      ? "Saving..."
+                                      : "Save description"}
+                                  </button>
+                                </div>
+
+                                {/* Model aliases */}
+                                <div>
+                                  <div style={{
+                                    ...smallLabel,
+                                    marginBottom: 8,
+                                  }}>
+                                    MODEL ALIASES
+                                  </div>
+
+                                  <div style={{
+                                    display: "grid",
+                                    gridTemplateColumns:
+                                      "repeat(auto-fit, minmax(120px, 1fr))",
+                                    gap: 8,
+                                  }}>
+                                    {(["candidate", "champion"] as const).map(
+                                      (alias) => (
+                                        <div
+                                          key={alias}
+                                          style={{
+                                            background: "#111827",
+                                            borderRadius: 7,
+                                            padding: 9,
+                                            border: "1px solid #263449",
+                                          }}
+                                        >
+                                          <div style={{
+                                            color: alias === "champion"
+                                              ? "#fbbf24"
+                                              : "#67e8f9",
+                                            fontSize: 9,
+                                            fontWeight: 800,
+                                            textTransform: "uppercase",
+                                          }}>
+                                            {alias}
+                                          </div>
+
+                                          <div style={{
+                                            color: "#e2e8f0",
+                                            fontSize: 12,
+                                            fontWeight: 700,
+                                            marginTop: 5,
+                                          }}>
+                                            {aliases[alias]
+                                              ? `Version ${aliases[alias]}`
+                                              : "Not assigned"}
+                                          </div>
+
+                                          {aliases[alias] && (
+                                            <button
+                                              disabled={!!registryBusy}
+                                              onClick={() =>
+                                                void removeModelAlias(alias)
+                                              }
+                                              style={{
+                                                ...actionStyle,
+                                                marginTop: 7,
+                                                color: "#fca5a5",
+                                              }}
+                                            >
+                                              Remove alias
+                                            </button>
+                                          )}
+                                        </div>
+                                      )
                                     )}
                                   </div>
-                                )}
+
+                                  <div style={{
+                                    color: "#64748b",
+                                    fontSize: 9,
+                                    marginTop: 8,
+                                    lineHeight: 1.6,
+                                  }}>
+                                    Promote by assigning champion to a READY
+                                    version. Rollback is performed by assigning
+                                    champion to an earlier READY version.
+                                  </div>
+                                </div>
+
+                                {/* Model tags */}
+                                <div>
+                                  <div style={{
+                                    ...smallLabel,
+                                    marginBottom: 8,
+                                  }}>
+                                    MODEL TAGS
+                                  </div>
+
+                                  {Object.entries(modelTags).length === 0 ? (
+                                    <div style={{
+                                      color: "#64748b",
+                                      fontSize: 9,
+                                      marginBottom: 8,
+                                    }}>
+                                      No model tags.
+                                    </div>
+                                  ) : (
+                                    <div style={{
+                                      display: "grid",
+                                      gap: 5,
+                                      marginBottom: 9,
+                                    }}>
+                                      {Object.entries(modelTags).map(
+                                        ([key, value]) => (
+                                          <div
+                                            key={key}
+                                            style={{
+                                              display: "flex",
+                                              justifyContent: "space-between",
+                                              alignItems: "center",
+                                              gap: 8,
+                                              background: "#111827",
+                                              padding: 7,
+                                              borderRadius: 5,
+                                            }}
+                                          >
+                                            <div style={{
+                                              minWidth: 0,
+                                              overflowWrap: "anywhere",
+                                              fontSize: 9,
+                                              color: "#cbd5e1",
+                                            }}>
+                                              <strong>{key}</strong>
+                                              <span style={{
+                                                color: "#64748b",
+                                              }}>
+                                                {" "}? {value}
+                                              </span>
+                                            </div>
+
+                                            <button
+                                              disabled={!!registryBusy}
+                                              onClick={() =>
+                                                void deleteModelTag(key)
+                                              }
+                                              style={{
+                                                ...actionStyle,
+                                                color: "#fca5a5",
+                                                flexShrink: 0,
+                                              }}
+                                            >
+                                              Delete
+                                            </button>
+                                          </div>
+                                        )
+                                      )}
+                                    </div>
+                                  )}
+
+                                  <div style={{
+                                    display: "grid",
+                                    gridTemplateColumns: "1fr 1fr auto",
+                                    gap: 6,
+                                  }}>
+                                    <input
+                                      value={modelTagKey}
+                                      onChange={(event) =>
+                                        setModelTagKey(event.target.value)
+                                      }
+                                      placeholder="Tag key"
+                                      style={fieldStyle}
+                                    />
+
+                                    <input
+                                      value={modelTagValue}
+                                      onChange={(event) =>
+                                        setModelTagValue(event.target.value)
+                                      }
+                                      placeholder="Tag value"
+                                      style={fieldStyle}
+                                    />
+
+                                    <button
+                                      disabled={!!registryBusy}
+                                      onClick={saveModelTag}
+                                      style={{
+                                        ...actionStyle,
+                                        color: "#67e8f9",
+                                      }}
+                                    >
+                                      Add
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Model versions */}
+                                <div>
+                                  <div style={{
+                                    ...smallLabel,
+                                    marginBottom: 8,
+                                  }}>
+                                    MODEL VERSIONS ({versions.length})
+                                  </div>
+
+                                  {versions.length === 0 ? (
+                                    <div style={{
+                                      color: "#64748b",
+                                      fontSize: 10,
+                                    }}>
+                                      No versions found.
+                                    </div>
+                                  ) : (
+                                    <div style={{
+                                      display: "grid",
+                                      gap: 10,
+                                    }}>
+                                      {versions.map((version) => {
+                                        const versionAliases =
+                                          version.aliases || [];
+
+                                        const versionTags =
+                                          version.tags || {};
+
+                                        const drafts =
+                                          versionTagDrafts[version.version] || {
+                                            key: "",
+                                            value: "",
+                                          };
+
+                                        const isReady =
+                                          version.status === "READY";
+
+                                        return (
+                                          <div
+                                            key={`${version.name}-${version.version}`}
+                                            style={{
+                                              border: "1px solid #263449",
+                                              borderRadius: 7,
+                                              padding: 10,
+                                              background: "#0b111b",
+                                            }}
+                                          >
+                                            <div style={{
+                                              display: "flex",
+                                              justifyContent: "space-between",
+                                              alignItems: "center",
+                                              gap: 8,
+                                              flexWrap: "wrap",
+                                            }}>
+                                              <strong style={{
+                                                color: "#e2e8f0",
+                                                fontSize: 11,
+                                              }}>
+                                                Version {version.version}
+                                              </strong>
+
+                                              <span style={{
+                                                color: isReady
+                                                  ? "#34d399"
+                                                  : "#fbbf24",
+                                                fontSize: 9,
+                                                fontWeight: 800,
+                                              }}>
+                                                {version.status}
+                                              </span>
+                                            </div>
+
+                                            {versionAliases.length > 0 && (
+                                              <div style={{
+                                                display: "flex",
+                                                gap: 5,
+                                                flexWrap: "wrap",
+                                                marginTop: 7,
+                                              }}>
+                                                {versionAliases.map((alias) => (
+                                                  <span
+                                                    key={alias}
+                                                    style={{
+                                                      color: alias === "champion"
+                                                        ? "#fbbf24"
+                                                        : "#67e8f9",
+                                                      background: "#172033",
+                                                      padding: "3px 6px",
+                                                      borderRadius: 4,
+                                                      fontSize: 8,
+                                                      fontWeight: 800,
+                                                    }}
+                                                  >
+                                                    {alias.toUpperCase()}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            )}
+
+                                            <div style={{
+                                              color: "#64748b",
+                                              fontSize: 9,
+                                              marginTop: 7,
+                                              overflowWrap: "anywhere",
+                                              lineHeight: 1.6,
+                                            }}>
+                                              Run: {version.run_id || "Unavailable"}
+                                            </div>
+
+                                            {version.creation_timestamp && (
+                                              <div style={{
+                                                color: "#64748b",
+                                                fontSize: 9,
+                                                marginTop: 3,
+                                              }}>
+                                                Created: {formatTrackingDate(
+                                                  version.creation_timestamp
+                                                )}
+                                              </div>
+                                            )}
+
+                                            {version.source && (
+                                              <div style={{
+                                                color: "#64748b",
+                                                fontSize: 9,
+                                                marginTop: 3,
+                                                overflowWrap: "anywhere",
+                                              }}>
+                                                Source: {version.source}
+                                              </div>
+                                            )}
+
+                                            {/* Alias assignment controls */}
+                                            <div style={{
+                                              display: "flex",
+                                              flexWrap: "wrap",
+                                              gap: 6,
+                                              marginTop: 9,
+                                            }}>
+                                              <button
+                                                disabled={!isReady || !!registryBusy}
+                                                onClick={() =>
+                                                  void assignModelAlias(
+                                                    "candidate",
+                                                    version.version
+                                                  )
+                                                }
+                                                style={{
+                                                  ...actionStyle,
+                                                  color: "#67e8f9",
+                                                  opacity:
+                                                    !isReady || registryBusy
+                                                      ? 0.45
+                                                      : 1,
+                                                }}
+                                              >
+                                                {registryBusy ===
+                                                `candidate-${version.version}`
+                                                  ? "Assigning..."
+                                                  : "Set candidate"}
+                                              </button>
+
+                                              <button
+                                                disabled={!isReady || !!registryBusy}
+                                                onClick={() =>
+                                                  void assignModelAlias(
+                                                    "champion",
+                                                    version.version
+                                                  )
+                                                }
+                                                style={{
+                                                  ...actionStyle,
+                                                  color: "#fbbf24",
+                                                  opacity:
+                                                    !isReady || registryBusy
+                                                      ? 0.45
+                                                      : 1,
+                                                }}
+                                              >
+                                                {registryBusy ===
+                                                `champion-${version.version}`
+                                                  ? "Promoting..."
+                                                  : aliases.champion === version.version
+                                                    ? "Champion active"
+                                                    : "Promote / rollback"}
+                                              </button>
+                                            </div>
+
+                                            {/* Version description */}
+                                            <div style={{
+                                              borderTop: "1px solid #1e293b",
+                                              marginTop: 10,
+                                              paddingTop: 9,
+                                            }}>
+                                              <div style={{
+                                                ...smallLabel,
+                                                marginBottom: 6,
+                                              }}>
+                                                VERSION DESCRIPTION
+                                              </div>
+
+                                              <textarea
+                                                rows={2}
+                                                maxLength={5000}
+                                                value={
+                                                  versionDescriptionDrafts[
+                                                    version.version
+                                                  ] ?? version.description ?? ""
+                                                }
+                                                onChange={(event) =>
+                                                  setVersionDescriptionDrafts(
+                                                    (current) => ({
+                                                      ...current,
+                                                      [version.version]:
+                                                        event.target.value,
+                                                    })
+                                                  )
+                                                }
+                                                placeholder="Describe this version..."
+                                                style={{
+                                                  ...fieldStyle,
+                                                  resize: "vertical",
+                                                }}
+                                              />
+
+                                              <button
+                                                disabled={!!registryBusy}
+                                                onClick={() =>
+                                                  void saveVersionDescription(
+                                                    version.version
+                                                  )
+                                                }
+                                                style={{
+                                                  ...actionStyle,
+                                                  marginTop: 6,
+                                                }}
+                                              >
+                                                Save version description
+                                              </button>
+                                            </div>
+
+                                            {/* Version tags */}
+                                            <div style={{
+                                              borderTop: "1px solid #1e293b",
+                                              marginTop: 10,
+                                              paddingTop: 9,
+                                            }}>
+                                              <div style={{
+                                                ...smallLabel,
+                                                marginBottom: 6,
+                                              }}>
+                                                VERSION TAGS
+                                              </div>
+
+                                              {Object.entries(versionTags).map(
+                                                ([key, value]) => (
+                                                  <div
+                                                    key={key}
+                                                    style={{
+                                                      display: "flex",
+                                                      justifyContent: "space-between",
+                                                      alignItems: "center",
+                                                      gap: 7,
+                                                      marginBottom: 5,
+                                                      fontSize: 9,
+                                                      color: "#cbd5e1",
+                                                    }}
+                                                  >
+                                                    <span style={{
+                                                      overflowWrap: "anywhere",
+                                                    }}>
+                                                      <strong>{key}</strong>: {value}
+                                                    </span>
+
+                                                    <button
+                                                      disabled={!!registryBusy}
+                                                      onClick={() =>
+                                                        void deleteVersionTag(
+                                                          version.version,
+                                                          key
+                                                        )
+                                                      }
+                                                      style={{
+                                                        ...actionStyle,
+                                                        color: "#fca5a5",
+                                                        flexShrink: 0,
+                                                      }}
+                                                    >
+                                                      Delete
+                                                    </button>
+                                                  </div>
+                                                )
+                                              )}
+
+                                              <div style={{
+                                                display: "grid",
+                                                gridTemplateColumns: "1fr 1fr auto",
+                                                gap: 6,
+                                                marginTop: 7,
+                                              }}>
+                                                <input
+                                                  value={drafts.key}
+                                                  onChange={(event) =>
+                                                    setVersionTagDrafts(
+                                                      (current) => ({
+                                                        ...current,
+                                                        [version.version]: {
+                                                          ...drafts,
+                                                          key: event.target.value,
+                                                        },
+                                                      })
+                                                    )
+                                                  }
+                                                  placeholder="Tag key"
+                                                  style={fieldStyle}
+                                                />
+
+                                                <input
+                                                  value={drafts.value}
+                                                  onChange={(event) =>
+                                                    setVersionTagDrafts(
+                                                      (current) => ({
+                                                        ...current,
+                                                        [version.version]: {
+                                                          ...drafts,
+                                                          value: event.target.value,
+                                                        },
+                                                      })
+                                                    )
+                                                  }
+                                                  placeholder="Tag value"
+                                                  style={fieldStyle}
+                                                />
+
+                                                <button
+                                                  disabled={!!registryBusy}
+                                                  onClick={() =>
+                                                    saveVersionTag(
+                                                      version.version,
+                                                      drafts.key,
+                                                      drafts.value
+                                                    )
+                                                  }
+                                                  style={{
+                                                    ...actionStyle,
+                                                    color: "#67e8f9",
+                                                  }}
+                                                >
+                                                  Add
+                                                </button>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <div style={{
+                                color: "#64748b",
+                                fontSize: 10,
+                              }}>
+                                Select this model to load its registry details.
                               </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
