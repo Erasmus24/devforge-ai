@@ -12,8 +12,17 @@ from app.api.preprocessing import router as preprocessing_router
 from app.api.ml_training import router as ml_training_router
 from app.api.ml_pipeline import router as ml_pipeline_router
 from app.api.mlflow_tracking import router as mlflow_tracking_router
+from app.api.ml_deployments import router as ml_deployments_router
+from app.api.ml_prediction_history import router as ml_prediction_history_router
 
 from app.evaluation.store import initialize_evaluation_database
+from app.services.ml_deployment_service import (
+    initialize_deployment_database,
+)
+from app.services.ml_deployment_runtime import restore_active_deployments
+from app.services.ml_prediction_history_service import (
+    initialize_prediction_history_database,
+)
 from app.services.visual_workflow_store import (
     initialize_visual_workflow_database,
 )
@@ -41,6 +50,9 @@ async def startup_event():
     ensure_processed_storage()
     ensure_model_storage()
     ensure_mlflow_storage()
+    initialize_deployment_database()
+    initialize_prediction_history_database()
+    restore_active_deployments()
 
 
 app.add_middleware(
@@ -66,6 +78,8 @@ app.include_router(preprocessing_router)
 app.include_router(ml_training_router)
 app.include_router(ml_pipeline_router)
 app.include_router(mlflow_tracking_router)
+app.include_router(ml_deployments_router)
+app.include_router(ml_prediction_history_router)
 
 
 @app.get("/")
