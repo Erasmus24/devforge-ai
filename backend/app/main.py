@@ -7,18 +7,22 @@ from app.api.knowledge import router as knowledge_router
 from app.api.executions import router as executions_router
 from app.api.evaluation import router as evaluation_router
 from app.api.workflows import router as workflows_router
+from app.api.model_studio import router as model_studio_router
+from app.api.preprocessing import router as preprocessing_router
 
 from app.evaluation.store import initialize_evaluation_database
 from app.services.visual_workflow_store import (
     initialize_visual_workflow_database,
 )
+from app.services.dataset_service import ensure_storage_directory
+from app.services.preprocessing_service import ensure_processed_storage
 
 
 app = FastAPI(
     title="DevForge AI",
     description=(
         "AI-powered Software Engineering Agent "
-        "with visual workflow automation."
+        "with visual workflow automation and ML Model Studio."
     ),
     version="0.1.0",
 )
@@ -28,6 +32,8 @@ app = FastAPI(
 async def startup_event():
     initialize_evaluation_database()
     initialize_visual_workflow_database()
+    ensure_storage_directory()
+    ensure_processed_storage()
 
 
 app.add_middleware(
@@ -48,6 +54,8 @@ app.include_router(knowledge_router)
 app.include_router(executions_router)
 app.include_router(evaluation_router)
 app.include_router(workflows_router)
+app.include_router(model_studio_router)
+app.include_router(preprocessing_router)
 
 
 @app.get("/")

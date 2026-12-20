@@ -135,6 +135,12 @@ const navigationLinks = [
     description: "Design and execute visual AI workflows",
   },
   {
+    href: "/model-studio",
+    icon: "ML",
+    label: "Model Studio",
+    description: "Design machine learning pipelines, preprocess datasets and train models",
+  },
+  {
     href: "/history",
     icon: "◷",
     label: "Workflow History",

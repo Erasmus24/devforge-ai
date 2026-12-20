@@ -4,6 +4,13 @@ uvicorn[standard]
 pydantic-settings
 python-dotenv
 google-genai
+python-multipart
+
+# Data processing and machine learning
+numpy>=2.5.5,<3.0.0
+pandas>=3.1.2,<4.0.0
+scipy>=1.18.1,<2.0.0
+scikit-learn>=1.10.0,<2.0.0
 
 # RAG and vector database
 chromadb>=1.5.9,<2.0.0
