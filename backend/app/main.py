@@ -1,4 +1,4 @@
-
+﻿
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,6 +14,7 @@ from app.api.ml_pipeline import router as ml_pipeline_router
 from app.api.mlflow_tracking import router as mlflow_tracking_router
 from app.api.ml_deployments import router as ml_deployments_router
 from app.api.ml_prediction_history import router as ml_prediction_history_router
+from app.api.ml_monitoring import router as ml_monitoring_router
 
 from app.evaluation.store import initialize_evaluation_database
 from app.services.ml_deployment_service import (
@@ -22,6 +23,16 @@ from app.services.ml_deployment_service import (
 from app.services.ml_deployment_runtime import restore_active_deployments
 from app.services.ml_prediction_history_service import (
     initialize_prediction_history_database,
+)
+from app.services.ml_monitoring_history_service import (
+    initialize_monitoring_history_database,
+)
+from app.services.ml_alert_service import (
+    initialize_alert_database,
+)
+from app.services.ml_monitoring_scheduler import (
+    start_monitoring_scheduler,
+    stop_monitoring_scheduler,
 )
 from app.services.visual_workflow_store import (
     initialize_visual_workflow_database,
@@ -52,7 +63,20 @@ async def startup_event():
     ensure_mlflow_storage()
     initialize_deployment_database()
     initialize_prediction_history_database()
+    initialize_monitoring_history_database()
+    initialize_alert_database()
+
+    # Restore persisted active deployments before monitoring starts.
     restore_active_deployments()
+
+    # Start automated model monitoring.
+    await start_monitoring_scheduler()
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    # Allow the current monitoring cycle to finish before shutdown.
+    await stop_monitoring_scheduler()
 
 
 app.add_middleware(
@@ -80,6 +104,7 @@ app.include_router(ml_pipeline_router)
 app.include_router(mlflow_tracking_router)
 app.include_router(ml_deployments_router)
 app.include_router(ml_prediction_history_router)
+app.include_router(ml_monitoring_router)
 
 
 @app.get("/")
