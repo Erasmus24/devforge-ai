@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.ai import router as ai_router
+from app.api.models import router as models_router
 from app.api.prompts import router as prompts_router
 from app.api.knowledge import router as knowledge_router
 from app.api.executions import router as executions_router
@@ -96,6 +97,7 @@ app.add_middleware(
 
 # Register API routers.
 app.include_router(ai_router)
+app.include_router(models_router)
 app.include_router(prompts_router)
 app.include_router(knowledge_router)
 app.include_router(executions_router)

@@ -290,6 +290,12 @@ export default function PromptLibraryPage() {
             >
               AI Studio
             </Link>
+            <Link
+              href="/ai-studio/models"
+              className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-cyan-700 hover:text-cyan-300"
+            >
+              Model Catalogue
+            </Link>
             <div>
               <h1 className="text-lg font-bold tracking-wide text-white">
                 <span className="mr-2 text-cyan-400">✧</span>

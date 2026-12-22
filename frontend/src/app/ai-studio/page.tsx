@@ -197,6 +197,13 @@ export default function AIStudioPage() {
               Prompt Manager
             </Link>
 
+            <Link
+              href="/ai-studio/models"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 transition hover:border-cyan-600 hover:text-cyan-300"
+            >
+              <span>◈</span>
+              Model Catalogue
+            </Link>
             <div className="flex items-center gap-2 rounded-full border border-emerald-800/60 bg-emerald-950/30 px-3 py-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
             <span className="text-xs font-medium text-emerald-300">
