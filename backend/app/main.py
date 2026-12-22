@@ -1,8 +1,9 @@
-﻿
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.ai import router as ai_router
+from app.api.prompts import router as prompts_router
 from app.api.knowledge import router as knowledge_router
 from app.api.executions import router as executions_router
 from app.api.evaluation import router as evaluation_router
@@ -17,6 +18,7 @@ from app.api.ml_prediction_history import router as ml_prediction_history_router
 from app.api.ml_monitoring import router as ml_monitoring_router
 
 from app.evaluation.store import initialize_evaluation_database
+from app.services.prompt_store import initialize_prompt_database
 from app.services.ml_deployment_service import (
     initialize_deployment_database,
 )
@@ -56,6 +58,7 @@ app = FastAPI(
 @app.on_event("startup")
 async def startup_event():
     initialize_evaluation_database()
+    initialize_prompt_database()
     initialize_visual_workflow_database()
     ensure_storage_directory()
     ensure_processed_storage()
@@ -93,6 +96,7 @@ app.add_middleware(
 
 # Register API routers.
 app.include_router(ai_router)
+app.include_router(prompts_router)
 app.include_router(knowledge_router)
 app.include_router(executions_router)
 app.include_router(evaluation_router)

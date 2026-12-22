@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -24,6 +24,13 @@ type PlaygroundEntry = {
   createdAt: string;
 };
 
+type SavedPrompt = {
+  id: string;
+  name: string;
+  system_instruction: string | null;
+  template: string;
+};
+
 export default function AIStudioPage() {
   const [prompt, setPrompt] = useState("");
   const [systemInstruction, setSystemInstruction] = useState("");
@@ -35,6 +42,59 @@ export default function AIStudioPage() {
   const [history, setHistory] = useState<PlaygroundEntry[]>([]);
   const [activeResult, setActiveResult] =
     useState<PlaygroundEntry | null>(null);
+  const [loadedPromptName, setLoadedPromptName] = useState("");
+
+  useEffect(() => {
+    const promptId = new URLSearchParams(window.location.search).get(
+      "promptId"
+    );
+
+    if (!promptId) return;
+
+    const savedPromptId = promptId;
+    let cancelled = false;
+
+    async function loadSavedPrompt() {
+      try {
+        const response = await fetch(
+          `${API_URL}/api/prompts/${encodeURIComponent(savedPromptId)}`
+        );
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : "The saved prompt could not be loaded."
+          );
+        }
+
+        const savedPrompt = data as SavedPrompt;
+
+        if (cancelled) return;
+
+        setPrompt(savedPrompt.template);
+        setSystemInstruction(savedPrompt.system_instruction || "");
+        setLoadedPromptName(savedPrompt.name);
+        setError("");
+      } catch (err) {
+        if (cancelled) return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "An unexpected error occurred while loading the saved prompt."
+        );
+      }
+    }
+
+    loadSavedPrompt();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleGenerate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -128,11 +188,21 @@ export default function AIStudioPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-emerald-800/60 bg-emerald-950/30 px-3 py-1.5">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/ai-studio/prompts"
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-800 bg-cyan-950/30 px-4 py-2 text-xs font-bold text-cyan-300 transition hover:border-cyan-500 hover:bg-cyan-950/60"
+            >
+              <span>✧</span>
+              Prompt Manager
+            </Link>
+
+            <div className="flex items-center gap-2 rounded-full border border-emerald-800/60 bg-emerald-950/30 px-3 py-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
             <span className="text-xs font-medium text-emerald-300">
               Playground available
             </span>
+            </div>
           </div>
         </div>
       </header>
@@ -149,6 +219,12 @@ export default function AIStudioPage() {
             Experiment with prompts, configure generation parameters and
             inspect model responses in a dedicated workspace.
           </p>
+
+          {loadedPromptName && (
+            <p className="mt-3 inline-flex items-center gap-2 rounded-lg border border-cyan-800/60 bg-cyan-950/30 px-3 py-2 text-xs text-cyan-300">
+              Loaded saved prompt: {loadedPromptName}
+            </p>
+          )}
         </section>
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,0.8fr)]">
@@ -386,7 +462,7 @@ export default function AIStudioPage() {
                 <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080d16] p-3">
                   <span className="text-xs text-slate-400">Output limit</span>
                   <span className="text-xs font-semibold text-slate-200">
-                    {maxOutputTokens.toLocaleString()}
+                    {maxOutputTokens}
                   </span>
                 </div>
               </div>
