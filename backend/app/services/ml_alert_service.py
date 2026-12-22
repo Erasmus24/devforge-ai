@@ -1,10 +1,14 @@
 ﻿from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 from typing import Any
 from uuid import uuid4
 
 from app.services import ml_deployment_service as deployments
+
+
+logger = logging.getLogger(__name__)
 
 
 ACTIVE_STATUSES = {"OPEN", "ACKNOWLEDGED"}
@@ -84,13 +88,42 @@ def initialize_alert_database() -> None:
 
 def _alert_from_row(row: Any) -> dict[str, Any]:
     result = dict(row)
-    result["value"] = json.loads(result["value"]) if result["value"] is not None else None
-    result["threshold"] = (
-        json.loads(result["threshold"])
-        if result["threshold"] is not None
-        else None
-    )
-    result["alert_data"] = json.loads(result["alert_data"])
+
+    for field_name in ("value", "threshold"):
+        raw_value = result[field_name]
+        if raw_value is None:
+            continue
+
+        try:
+            result[field_name] = json.loads(raw_value)
+        except (TypeError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Ignoring malformed %s JSON for alert %s.",
+                field_name,
+                result.get("alert_id"),
+                exc_info=exc,
+            )
+            result[field_name] = None
+
+    try:
+        alert_data = json.loads(result["alert_data"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "Ignoring malformed alert_data JSON for alert %s.",
+            result.get("alert_id"),
+            exc_info=exc,
+        )
+        alert_data = {}
+
+    if not isinstance(alert_data, dict):
+        logger.warning(
+            "Ignoring non-object alert_data JSON for alert %s.",
+            result.get("alert_id"),
+        )
+        alert_data = {}
+
+    result["alert_data"] = alert_data
+
     return result
 
 

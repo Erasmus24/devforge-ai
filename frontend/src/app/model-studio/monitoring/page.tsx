@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -114,9 +114,11 @@ type HealthResult = {
   };
   health_status?: string;
   evaluated_at?: string;
-  metrics?: Metrics;
-  input_statistics?: InputStatistics;
-  drift?: DriftResult | null;
+  metrics?: {
+    prediction?: MetricsResult;
+    performance?: PerformanceResult;
+    drift?: DriftResult | null;
+  };
   alert_count?: number;
   alerts?: Alert[];
 };
@@ -158,11 +160,79 @@ type MonitoringAnalytics = {
   }[];
   daily_trends: MonitoringDailyTrend[];
 };
+
+type MonitoringCycleResult = {
+  cycle_status: "COMPLETED" | "COMPLETED_WITH_ERRORS" | "FAILED";
+  total_active_deployments: number;
+  successful: number;
+  partial: number;
+  skipped: number;
+  failed: number;
+  results?: {
+    deployment_id: string;
+    status: "SUCCESS" | "PARTIAL" | "SKIPPED" | "FAILED";
+    health_status?: string;
+    reason?: string;
+    error?: string;
+    errors?: Record<string, string>;
+  }[];
+  error?: string;
+};
+
+type SchedulerStatus = {
+  running: boolean;
+  cycle_active: boolean;
+  interval_seconds: number | null;
+  last_cycle: MonitoringCycleResult | null;
+};
+
+type PersistedAlert = {
+  alert_id: string;
+  fingerprint: string;
+  deployment_id: string;
+  code: string;
+  severity: string;
+  message: string;
+  metric: string | null;
+  value: unknown;
+  threshold: unknown;
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+  first_seen_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  alert_data: Record<string, unknown>;
+};
+
+type PersistedAlertsResponse = {
+  items: PersistedAlert[];
+  count: number;
+  limit: number;
+  offset: number;
+};
+
+class ApiHttpError extends Error {
+  status: number;
+  detail: unknown;
+
+  constructor(status: number, detail: unknown) {
+    super(
+      typeof detail === "string"
+        ? detail
+        : `Request failed (${status})`
+    );
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
 async function apiRequest<T>(
   path: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  init?: RequestInit
 ): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
+    ...init,
     cache: "no-store",
     signal,
     headers: {
@@ -172,13 +242,7 @@ async function apiRequest<T>(
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const detail = body?.detail;
-
-    throw new Error(
-      typeof detail === "string"
-        ? detail
-        : `Request failed (${response.status})`
-    );
+    throw new ApiHttpError(response.status, body?.detail);
   }
 
   return response.json() as Promise<T>;
@@ -350,6 +414,33 @@ export default function ModelMonitoringPage() {
   const [loadingAnalytics, setLoadingAnalytics] =
     useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
+  const [schedulerStatus, setSchedulerStatus] =
+    useState<SchedulerStatus | null>(null);
+  const [loadingScheduler, setLoadingScheduler] = useState(true);
+  const [schedulerError, setSchedulerError] = useState("");
+  const [runningCycle, setRunningCycle] = useState(false);
+  const [manualCycleResult, setManualCycleResult] =
+    useState<MonitoringCycleResult | null>(null);
+  const [manualCycleError, setManualCycleError] = useState("");
+  const [persistedAlerts, setPersistedAlerts] =
+    useState<PersistedAlert[]>([]);
+  const [loadingPersistedAlerts, setLoadingPersistedAlerts] =
+    useState(false);
+  const [persistedAlertsError, setPersistedAlertsError] =
+    useState("");
+  const [acknowledgedAlertIds, setAcknowledgedAlertIds] =
+    useState<Set<string>>(new Set());
+  const selectedDeploymentRef = useRef("");
+  const acknowledgingAlertIdsRef = useRef<Set<string>>(new Set());
+
+  const clearDeploymentMonitoringData = () => {
+    setHealth(null);
+    setMetrics(null);
+    setPerformance(null);
+    setDrift(null);
+    setError("");
+    setEndpointErrors([]);
+  };
 
 
   useEffect(() => {
@@ -370,13 +461,21 @@ export default function ModelMonitoringPage() {
         setDeployments(result);
 
         if (result.length > 0) {
-          setSelectedDeployment((current) =>
-            result.some((item) => item.deployment_id === current)
+          setSelectedDeployment((current) => {
+            const next = result.some(
+              (item) => item.deployment_id === current
+            )
               ? current
-              : result[0].deployment_id
-          );
+              : result[0].deployment_id;
+            selectedDeploymentRef.current = next;
+            return next;
+          });
         } else {
           setSelectedDeployment("");
+          selectedDeploymentRef.current = "";
+          setLoadingPersistedAlerts(false);
+          setPersistedAlerts([]);
+          setPersistedAlertsError("");
         }
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -398,6 +497,94 @@ export default function ModelMonitoringPage() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadSchedulerStatus() {
+      setLoadingScheduler(true);
+      setSchedulerError("");
+
+      try {
+        const result = await apiRequest<SchedulerStatus>(
+          "/api/ai/model-studio/monitoring/scheduler/status",
+          controller.signal
+        );
+
+        if (!controller.signal.aborted) {
+          setSchedulerStatus(result);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setSchedulerStatus(null);
+          setSchedulerError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load monitoring scheduler status."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingScheduler(false);
+        }
+      }
+    }
+
+    loadSchedulerStatus();
+
+    return () => controller.abort();
+  }, [refreshCount]);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      return;
+    }
+
+    selectedDeploymentRef.current = selectedDeployment;
+    const controller = new AbortController();
+
+    async function loadPersistedAlerts() {
+      setLoadingPersistedAlerts(true);
+      setPersistedAlertsError("");
+      setPersistedAlerts([]);
+
+      try {
+        const params = new URLSearchParams({
+          deployment_id: selectedDeployment,
+          limit: "100",
+          offset: "0",
+        });
+        const result = await apiRequest<PersistedAlertsResponse>(
+          `/api/ai/model-studio/monitoring/alerts?${params.toString()}`,
+          controller.signal
+        );
+
+        if (!controller.signal.aborted) {
+          setPersistedAlerts(result.items);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPersistedAlerts([]);
+          setPersistedAlertsError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load persisted monitoring alerts."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingPersistedAlerts(false);
+        }
+      }
+    }
+
+    loadPersistedAlerts();
+
+    return () => {
+      controller.abort();
+      setLoadingPersistedAlerts(false);
+    };
+  }, [selectedDeployment, refreshCount]);
+
 
 
   useEffect(() => {
@@ -408,8 +595,7 @@ export default function ModelMonitoringPage() {
 
     async function refresh() {
       setLoadingDashboard(true);
-      setError("");
-      setEndpointErrors([]);
+      clearDeploymentMonitoringData();
 
       const query = new URLSearchParams({
         deployment_id: selectedDeployment,
@@ -435,6 +621,10 @@ export default function ModelMonitoringPage() {
 
       results.forEach((result, index) => {
         if (result.status === "rejected") {
+          if (index === 0) setHealth(null);
+          if (index === 1) setMetrics(null);
+          if (index === 2) setPerformance(null);
+          if (index === 3) setDrift(null);
           failures.push(
             `${names[index]}: ${
               result.reason instanceof Error
@@ -567,15 +757,131 @@ export default function ModelMonitoringPage() {
     [deployments, selectedDeployment]
   );
 
-  const currentMetrics = metrics?.metrics || health?.metrics;
+  const currentMetrics =
+    metrics?.metrics || health?.metrics?.prediction?.metrics;
   const inputStats =
-    performance?.input_statistics || health?.input_statistics;
+    performance?.input_statistics ||
+    health?.metrics?.performance?.input_statistics;
   const outputStats = performance?.output_statistics;
+  const currentDrift = drift || health?.metrics?.drift;
 
   const features = Object.entries(inputStats?.features || {});
-  const driftFeatures = Object.entries(drift?.features || {});
+  const driftFeatures = Object.entries(currentDrift?.features || {});
 
   const alerts = health?.alerts || [];
+
+  const runManualMonitoringCycle = async () => {
+    if (runningCycle) return;
+
+    setRunningCycle(true);
+    setManualCycleResult(null);
+    setManualCycleError("");
+
+    try {
+      const result = await apiRequest<MonitoringCycleResult>(
+        "/api/ai/model-studio/monitoring/scheduler/run",
+        undefined,
+        { method: "POST" }
+      );
+
+      setManualCycleResult(result);
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        if (err.status === 409) {
+          setManualCycleError(
+            "Another monitoring cycle is already running."
+          );
+        } else if (err.status === 500) {
+          if (typeof err.detail === "object" && err.detail !== null) {
+            const cycleDetail = err.detail as Partial<MonitoringCycleResult>;
+            setManualCycleError(
+              cycleDetail.error
+                ? `Monitoring cycle failed: ${cycleDetail.error}`
+                : "Monitoring cycle failed."
+            );
+          } else {
+            setManualCycleError(
+              typeof err.detail === "string"
+                ? err.detail
+                : "Monitoring cycle failed."
+            );
+          }
+        } else {
+          setManualCycleError(
+            err.message || "Unable to start monitoring cycle."
+          );
+        }
+      } else {
+        setManualCycleError(
+          err instanceof Error
+            ? err.message
+            : "Unable to start monitoring cycle."
+        );
+      }
+    } finally {
+      setRunningCycle(false);
+      setRefreshCount((count) => count + 1);
+    }
+  };
+
+  const acknowledgePersistedAlert = async (alertId: string) => {
+    if (acknowledgingAlertIdsRef.current.has(alertId)) return;
+
+    const deploymentAtRequest = selectedDeploymentRef.current;
+    const alertAtRequest = persistedAlerts.find(
+      (alert) => alert.alert_id === alertId
+    );
+
+    if (
+      !alertAtRequest ||
+      alertAtRequest.status !== "OPEN" ||
+      alertAtRequest.deployment_id !== deploymentAtRequest
+    ) {
+      return;
+    }
+
+    acknowledgingAlertIdsRef.current.add(alertId);
+    setAcknowledgedAlertIds((current) => {
+      const next = new Set(current);
+      next.add(alertId);
+      return next;
+    });
+    setPersistedAlertsError("");
+
+    try {
+      const acknowledged = await apiRequest<PersistedAlert>(
+        `/api/ai/model-studio/monitoring/alerts/${alertId}/acknowledge`,
+        undefined,
+        { method: "POST" }
+      );
+
+      if (
+        selectedDeploymentRef.current === deploymentAtRequest &&
+        acknowledged.deployment_id === deploymentAtRequest
+      ) {
+        setPersistedAlerts((current) =>
+          current.map((alert) =>
+            alert.alert_id === alertId ? acknowledged : alert
+          )
+        );
+      }
+    } catch (err) {
+      if (selectedDeploymentRef.current === deploymentAtRequest) {
+        setPersistedAlertsError(
+          err instanceof Error
+            ? err.message
+            : "Unable to acknowledge the persisted alert."
+        );
+      }
+    } finally {
+      acknowledgingAlertIdsRef.current.delete(alertId);
+      setAcknowledgedAlertIds((current) => {
+        const next = new Set(current);
+        next.delete(alertId);
+        return next;
+      });
+    }
+  };
 
   return (
     <main style={styles.page}>
@@ -633,9 +939,16 @@ export default function ModelMonitoringPage() {
             <select
               id="deployment-select"
               value={selectedDeployment}
-              onChange={(event) =>
-                setSelectedDeployment(event.target.value)
-              }
+              onChange={(event) => {
+                selectedDeploymentRef.current = event.target.value;
+                clearDeploymentMonitoringData();
+                setPersistedAlerts([]);
+                setPersistedAlertsError("");
+                setLoadingPersistedAlerts(
+                  event.target.value !== ""
+                );
+                setSelectedDeployment(event.target.value);
+              }}
               disabled={loadingDeployments || deployments.length === 0}
               style={styles.select}
             >
@@ -694,6 +1007,323 @@ export default function ModelMonitoringPage() {
             ))}
           </div>
         )}
+
+        <Section
+          title="Monitoring scheduler"
+          description="Scheduler state, cycle activity and manual monitoring-cycle execution."
+        >
+          {loadingScheduler && (
+            <EmptyState message="Loading monitoring scheduler status..." />
+          )}
+
+          {schedulerError && (
+            <div style={styles.errorBox}>
+              <strong>Scheduler status unavailable</strong>
+              <div>{schedulerError}</div>
+            </div>
+          )}
+
+          {schedulerStatus && !loadingScheduler && (
+            <>
+              <div style={styles.healthPanel}>
+                <div>
+                  <div style={styles.metricLabel}>SCHEDULER</div>
+                  <div style={{ marginTop: 10 }}>
+                    <StatusPill
+                      value={schedulerStatus.running ? "ACTIVE" : "STOPPED"}
+                    />
+                  </div>
+                </div>
+                <div style={styles.healthDivider} />
+                <div>
+                  <div style={styles.metricLabel}>CYCLE ACTIVITY</div>
+                  <div style={{ marginTop: 10 }}>
+                    <StatusPill
+                      value={
+                        schedulerStatus.cycle_active
+                          ? "RUNNING"
+                          : "IDLE"
+                      }
+                    />
+                  </div>
+                </div>
+                <div style={styles.healthDivider} />
+                <div>
+                  <div style={styles.metricLabel}>INTERVAL</div>
+                  <div style={styles.healthNumber}>
+                    {schedulerStatus.interval_seconds == null
+                      ? "—"
+                      : `${formatNumber(schedulerStatus.interval_seconds)} sec`}
+                  </div>
+                </div>
+                <div style={styles.healthDivider} />
+                <div>
+                  <div style={styles.metricLabel}>LATEST CYCLE</div>
+                  <div style={{ marginTop: 10 }}>
+                    <StatusPill
+                      value={
+                        schedulerStatus.last_cycle?.cycle_status ||
+                        "NO_CYCLE"
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {schedulerStatus.last_cycle && (
+                <div
+                  style={{
+                    ...styles.summaryStrip,
+                    marginTop: 14,
+                  }}
+                >
+                  <div>
+                    <span style={styles.mutedText}>ACTIVE DEPLOYMENTS</span>
+                    <strong style={styles.summaryValue}>
+                      {formatNumber(
+                        schedulerStatus.last_cycle.total_active_deployments
+                      )}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={styles.mutedText}>SUCCESSFUL</span>
+                    <strong style={styles.summaryValue}>
+                      {formatNumber(schedulerStatus.last_cycle.successful)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={styles.mutedText}>PARTIAL</span>
+                    <strong style={styles.summaryValue}>
+                      {formatNumber(schedulerStatus.last_cycle.partial)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={styles.mutedText}>FAILED</span>
+                    <strong style={styles.summaryValue}>
+                      {formatNumber(schedulerStatus.last_cycle.failed)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={styles.mutedText}>SKIPPED</span>
+                    <strong style={styles.summaryValue}>
+                      {formatNumber(schedulerStatus.last_cycle.skipped)}
+                    </strong>
+                  </div>
+                </div>
+              )}
+
+              <div
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  alignItems: "center",
+                  marginTop: 14,
+                  flexWrap: "wrap",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={runManualMonitoringCycle}
+                  disabled={
+                    runningCycle ||
+                    schedulerStatus.cycle_active
+                  }
+                  style={{
+                    ...styles.button,
+                    opacity:
+                      runningCycle || schedulerStatus.cycle_active
+                        ? 0.55
+                        : 1,
+                  }}
+                >
+                  {runningCycle
+                    ? "Running cycle..."
+                    : schedulerStatus.cycle_active
+                      ? "Cycle already running"
+                      : "Run monitoring cycle"}
+                </button>
+              </div>
+
+              {manualCycleError && (
+                <div style={{ ...styles.errorBox, marginTop: 12 }}>
+                  <strong>Manual cycle error</strong>
+                  <div>{manualCycleError}</div>
+                </div>
+              )}
+
+              {manualCycleResult && (
+                <div style={{ ...styles.card, marginTop: 14 }}>
+                  <div style={styles.alertHeader}>
+                    <strong>Latest manual cycle result</strong>
+                    <StatusPill value={manualCycleResult.cycle_status} />
+                  </div>
+                  <div
+                    style={{
+                      ...styles.summaryStrip,
+                      marginTop: 12,
+                    }}
+                  >
+                    <div>
+                      <span style={styles.mutedText}>SUCCESSFUL</span>
+                      <strong style={styles.summaryValue}>
+                        {formatNumber(manualCycleResult.successful)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={styles.mutedText}>PARTIAL</span>
+                      <strong style={styles.summaryValue}>
+                        {formatNumber(manualCycleResult.partial)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={styles.mutedText}>FAILED</span>
+                      <strong style={styles.summaryValue}>
+                        {formatNumber(manualCycleResult.failed)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={styles.mutedText}>SKIPPED</span>
+                      <strong style={styles.summaryValue}>
+                        {formatNumber(manualCycleResult.skipped)}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {(manualCycleResult.results || []).length > 0 && (
+                    <div style={{ ...styles.tableWrap, marginTop: 12 }}>
+                      <table style={styles.table}>
+                        <thead>
+                          <tr>
+                            <th style={styles.th}>Deployment</th>
+                            <th style={styles.th}>Status</th>
+                            <th style={styles.th}>Details</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {manualCycleResult.results?.map((result) => (
+                            <tr key={result.deployment_id}>
+                              <td style={styles.td}>
+                                {result.deployment_id}
+                              </td>
+                              <td style={styles.td}>
+                                <StatusPill value={result.status} />
+                              </td>
+                              <td style={styles.td}>
+                                {result.error ||
+                                  result.reason ||
+                                  (result.errors
+                                    ? JSON.stringify(result.errors)
+                                    : result.health_status || "—")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {manualCycleResult.error && (
+                    <div style={{ ...styles.warningBox, marginTop: 12 }}>
+                      {manualCycleResult.error}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </Section>
+
+        <Section
+          title="Persisted monitoring alerts"
+          description="Lifecycle state for alerts persisted in alert synchronization history."
+        >
+          {loadingPersistedAlerts && (
+            <EmptyState message="Loading persisted monitoring alerts..." />
+          )}
+
+          {persistedAlertsError && (
+            <div style={styles.errorBox}>
+              <strong>Persisted alert error</strong>
+              <div>{persistedAlertsError}</div>
+            </div>
+          )}
+
+          {!selectedDeployment && !loadingPersistedAlerts && (
+            <EmptyState message="Select a deployment to view persisted alerts." />
+          )}
+
+          {selectedDeployment &&
+            !loadingPersistedAlerts &&
+            !persistedAlertsError &&
+            persistedAlerts.length === 0 && (
+              <EmptyState message="No persisted alerts for this deployment." />
+            )}
+
+          {persistedAlerts.length > 0 && (
+            <div style={{ display: "grid", gap: 10 }}>
+              {persistedAlerts.map((alert) => {
+                return (
+                  <div
+                    key={alert.alert_id}
+                    style={{
+                      ...styles.alert,
+                      borderLeft:
+                        `3px solid ${statusColor(alert.severity)}`,
+                    }}
+                  >
+                    <div style={styles.alertHeader}>
+                      <strong>{alert.code}</strong>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 6,
+                          alignItems: "center",
+                        }}
+                      >
+                        <StatusPill value={alert.severity} />
+                        <StatusPill value={alert.status} />
+                      </div>
+                    </div>
+                    <div style={styles.alertMessage}>
+                      {alert.message}
+                    </div>
+                    <div style={styles.mutedText}>
+                      Deployment: {alert.deployment_id}
+                      {alert.metric ? ` · Metric: ${alert.metric}` : ""}
+                    </div>
+                    <div style={styles.mutedText}>
+                      First seen: {formatDate(alert.first_seen_at)}
+                      {" · "}Last seen: {formatDate(alert.last_seen_at)}
+                      {alert.resolved_at
+                        ? ` · Resolved: ${formatDate(alert.resolved_at)}`
+                        : ""}
+                      {alert.acknowledged_at
+                        ? ` · Acknowledged: ${formatDate(alert.acknowledged_at)}`
+                        : ""}
+                    </div>
+                    {alert.status === "OPEN" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          acknowledgePersistedAlert(alert.alert_id)
+                        }
+                        disabled={acknowledgedAlertIds.has(alert.alert_id)}
+                        style={{
+                          ...styles.button,
+                          marginTop: 10,
+                        }}
+                      >
+                        {acknowledgedAlertIds.has(alert.alert_id)
+                          ? "Acknowledging..."
+                          : "Acknowledge"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Section>
 
         <Section
           title="Historical Monitoring Analytics"
@@ -1064,8 +1694,7 @@ export default function ModelMonitoringPage() {
                   <div style={{ marginTop: 10 }}>
                     <StatusPill
                       value={
-                        drift?.overall_drift_level ||
-                        health?.drift?.overall_drift_level ||
+                        currentDrift?.overall_drift_level ||
                         "UNKNOWN"
                       }
                     />
@@ -1292,28 +1921,28 @@ export default function ModelMonitoringPage() {
                 <div>
                   <div style={styles.metricLabel}>OVERALL DRIFT</div>
                   <div style={{ marginTop: 10 }}>
-                    <StatusPill value={drift?.overall_drift_level || "UNKNOWN"} />
+                    <StatusPill value={currentDrift?.overall_drift_level || "UNKNOWN"} />
                   </div>
                 </div>
                 <div style={styles.healthDivider} />
                 <div>
                   <div style={styles.metricLabel}>BASELINE FEATURES</div>
                   <div style={styles.healthNumber}>
-                    {formatNumber(drift?.baseline?.feature_count)}
+                    {formatNumber(currentDrift?.baseline?.feature_count)}
                   </div>
                 </div>
                 <div style={styles.healthDivider} />
                 <div>
                   <div style={styles.metricLabel}>UNSEEN FEATURES</div>
                   <div style={styles.healthNumber}>
-                    {formatNumber(drift?.production_data?.unseen_feature_count)}
+                    {formatNumber(currentDrift?.production_data?.unseen_feature_count)}
                   </div>
                 </div>
                 <div style={styles.healthDivider} />
                 <div>
                   <div style={styles.metricLabel}>PRODUCTION OBSERVATIONS</div>
                   <div style={styles.healthNumber}>
-                    {formatNumber(drift?.production_data?.observation_count)}
+                    {formatNumber(currentDrift?.production_data?.observation_count)}
                   </div>
                 </div>
               </div>
@@ -1323,18 +1952,18 @@ export default function ModelMonitoringPage() {
                 <div style={{ marginTop: 10 }}>
                   <StatusPill
                     value={
-                      drift?.sample_confidence?.status ||
+                      currentDrift?.sample_confidence?.status ||
                       "CONFIDENCE_UNAVAILABLE"
                     }
                   />
                 </div>
                 <p style={styles.mutedText}>
                   {formatNumber(
-                    drift?.sample_confidence?.observation_count
+                    currentDrift?.sample_confidence?.observation_count
                   )}{" "}
                   of{" "}
                   {formatNumber(
-                    drift?.sample_confidence?.minimum_observations
+                    currentDrift?.sample_confidence?.minimum_observations
                   )}{" "}
                   minimum observations collected.
                 </p>
@@ -1396,20 +2025,20 @@ export default function ModelMonitoringPage() {
                 )}
               </div>
 
-              {(drift?.unseen_features || []).length > 0 && (
+              {(currentDrift?.unseen_features || []).length > 0 && (
                 <div style={styles.warningBox}>
                   <strong>Unseen production features detected</strong>
                   <div>
-                    {drift?.unseen_features?.join(", ")}
+                    {currentDrift?.unseen_features?.join(", ")}
                   </div>
                 </div>
               )}
 
-              {drift?.baseline && (
+              {currentDrift?.baseline && (
                 <p style={styles.mutedText}>
-                  Baseline: {formatNumber(drift.baseline.training_rows)} training rows ·{" "}
-                  {formatNumber(drift.baseline.feature_count)} features ·{" "}
-                  Created {formatDate(drift.baseline.created_at || undefined)}
+                  Baseline: {formatNumber(currentDrift.baseline.training_rows)} training rows ·{" "}
+                  {formatNumber(currentDrift.baseline.feature_count)} features ·{" "}
+                  Created {formatDate(currentDrift.baseline.created_at || undefined)}
                 </p>
               )}
             </Section>

@@ -102,11 +102,71 @@ async def test_monitoring_cycle_with_no_active_deployments(monkeypatch):
 
     result = await scheduler.run_monitoring_cycle()
 
+    assert result["cycle_status"] == "COMPLETED"
     assert result["total_active_deployments"] == 0
     assert result["successful"] == 0
     assert result["skipped"] == 0
     assert result["failed"] == 0
     assert result["results"] == []
+
+
+@pytest.mark.asyncio
+async def test_monitoring_cycle_status_when_all_deployments_succeed(monkeypatch):
+    monkeypatch.setattr(
+        scheduler,
+        "_list_active_deployments",
+        lambda: [{"deployment_id": "deployment-1"}],
+    )
+
+    async def successful_evaluate(deployment):
+        return {
+            "deployment_id": deployment["deployment_id"],
+            "status": "SUCCESS",
+            "health_status": "HEALTHY",
+        }
+
+    monkeypatch.setattr(
+        scheduler,
+        "_evaluate_deployment",
+        successful_evaluate,
+    )
+
+    result = await scheduler.run_monitoring_cycle()
+
+    assert result["cycle_status"] == "COMPLETED"
+    assert result["successful"] == 1
+    assert result["partial"] == 0
+    assert result["failed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_monitoring_cycle_status_when_deployment_is_partial(monkeypatch):
+    monkeypatch.setattr(
+        scheduler,
+        "_list_active_deployments",
+        lambda: [{"deployment_id": "deployment-1"}],
+    )
+
+    async def partial_evaluate(deployment):
+        return {
+            "deployment_id": deployment["deployment_id"],
+            "status": "PARTIAL",
+            "health_status": "HEALTHY",
+            "errors": {"alerts": "Alert synchronization failed"},
+        }
+
+    monkeypatch.setattr(
+        scheduler,
+        "_evaluate_deployment",
+        partial_evaluate,
+    )
+
+    result = await scheduler.run_monitoring_cycle()
+
+    assert result["cycle_status"] == "COMPLETED_WITH_ERRORS"
+    assert result["successful"] == 0
+    assert result["partial"] == 1
+    assert result["failed"] == 0
 
 
 @pytest.mark.asyncio
@@ -206,6 +266,92 @@ async def test_alerts_are_not_synchronized_when_health_fails(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_snapshot_failure_still_synchronizes_alerts(monkeypatch):
+    health_result = {
+        "health_status": "HEALTHY",
+        "evaluated_at": "2026-12-21T12:00:00+00:00",
+        "alerts": [],
+    }
+    alert_calls = []
+
+    monkeypatch.setattr(
+        scheduler.runtime,
+        "is_deployment_loaded",
+        lambda deployment_id: True,
+    )
+    monkeypatch.setattr(
+        scheduler.health,
+        "get_model_health",
+        lambda deployment_id: health_result,
+    )
+    monkeypatch.setattr(
+        scheduler.history,
+        "create_monitoring_snapshot",
+        lambda result: (_ for _ in ()).throw(
+            RuntimeError("Snapshot persistence failed")
+        ),
+    )
+    monkeypatch.setattr(
+        scheduler.alerts,
+        "synchronize_alerts",
+        lambda deployment_id, alerts, evaluated_at: (
+            alert_calls.append(
+                (deployment_id, alerts, evaluated_at)
+            )
+            or {"created": 0, "updated": 0, "resolved": 0}
+        ),
+    )
+
+    result = await scheduler._evaluate_deployment(
+        {"deployment_id": "deployment-1"}
+    )
+
+    assert result["status"] == "PARTIAL"
+    assert result["errors"]["snapshot"] == "Snapshot persistence failed"
+    assert len(alert_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_alert_failure_preserves_persisted_snapshot(monkeypatch):
+    health_result = {
+        "health_status": "HEALTHY",
+        "evaluated_at": "2026-12-21T12:00:00+00:00",
+        "alerts": [],
+    }
+
+    monkeypatch.setattr(
+        scheduler.runtime,
+        "is_deployment_loaded",
+        lambda deployment_id: True,
+    )
+    monkeypatch.setattr(
+        scheduler.health,
+        "get_model_health",
+        lambda deployment_id: health_result,
+    )
+    monkeypatch.setattr(
+        scheduler.history,
+        "create_monitoring_snapshot",
+        lambda result: {"snapshot_id": "snapshot-1"},
+    )
+    monkeypatch.setattr(
+        scheduler.alerts,
+        "synchronize_alerts",
+        lambda *args: (_ for _ in ()).throw(
+            RuntimeError("Alert synchronization failed")
+        ),
+    )
+
+    result = await scheduler._evaluate_deployment(
+        {"deployment_id": "deployment-1"}
+    )
+
+    assert result["status"] == "PARTIAL"
+    assert result["snapshot_id"] == "snapshot-1"
+    assert result["errors"]["alerts"] == "Alert synchronization failed"
+
+
+@pytest.mark.asyncio
 async def test_monitoring_cycle_records_success_and_skip(monkeypatch):
     deployments = [
         {"deployment_id": "deployment-1"},
@@ -265,10 +411,38 @@ async def test_monitoring_cycle_records_individual_failure(monkeypatch):
 
     result = await scheduler.run_monitoring_cycle()
 
+    assert result["cycle_status"] == "COMPLETED_WITH_ERRORS"
     assert result["failed"] == 1
     assert result["successful"] == 0
     assert result["results"][0]["status"] == "FAILED"
     assert "Test monitoring failure" in result["results"][0]["error"]
+
+
+@pytest.mark.asyncio
+async def test_monitoring_cycle_records_deployment_listing_failure(monkeypatch):
+    def failing_list():
+        raise RuntimeError("Deployment listing failed")
+
+    monkeypatch.setattr(
+        scheduler,
+        "_list_active_deployments",
+        failing_list,
+    )
+
+    result = await scheduler.run_monitoring_cycle()
+
+    assert result["cycle_status"] == "FAILED"
+    assert result["total_active_deployments"] == 0
+    assert result["successful"] == 0
+    assert result["partial"] == 0
+    assert result["skipped"] == 0
+    assert result["failed"] == 0
+    assert result["results"] == []
+    assert result["error"] == "Deployment listing failed"
+
+    status = scheduler.get_scheduler_status()
+    assert status["last_cycle"] == result
+    assert status["last_cycle"]["cycle_status"] == "FAILED"
 
 
 @pytest.mark.asyncio
@@ -328,8 +502,38 @@ def test_scheduler_status_before_start():
     status = scheduler.get_scheduler_status()
 
     assert status["running"] is False
+    assert status["cycle_active"] is False
     assert status["interval_seconds"] is None
     assert status["last_cycle"] is None
+
+
+@pytest.mark.asyncio
+async def test_is_monitoring_cycle_active(monkeypatch):
+    lock = asyncio.Lock()
+    await lock.acquire()
+    monkeypatch.setattr(scheduler, "_CYCLE_LOCK", lock)
+
+    assert scheduler.is_monitoring_cycle_active() is True
+
+    lock.release()
+    assert scheduler.is_monitoring_cycle_active() is False
+
+
+@pytest.mark.asyncio
+async def test_run_monitoring_cycle_rejects_when_active(monkeypatch):
+    lock = asyncio.Lock()
+    await lock.acquire()
+    monkeypatch.setattr(scheduler, "_CYCLE_LOCK", lock)
+
+    with pytest.raises(
+        scheduler.MonitoringCycleAlreadyRunningError,
+        match="already in progress",
+    ):
+        await scheduler.run_monitoring_cycle(reject_if_active=True)
+
+    assert lock.locked() is True
+
+    lock.release()
 
 @pytest.mark.asyncio
 async def test_end_to_end_drift_monitoring_persists_snapshot_and_alert(

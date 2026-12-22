@@ -101,6 +101,11 @@ def test_healthy_deployment_returns_healthy_status(
     assert result["health_status"] == "HEALTHY"
     assert result["alerts"] == []
     assert result["deployment"]["status"] == "ACTIVE"
+    assert result["metrics"]["prediction"] == healthy_metrics
+    assert result["metrics"]["performance"] == healthy_performance
+    assert result["metrics"]["drift"] == healthy_drift
+    assert "input_statistics" not in result
+    assert "drift" not in result
 
 
 def test_failed_deployment_returns_critical_status(
@@ -253,10 +258,11 @@ def test_moderate_drift_generates_warning(
         result = health.get_model_health("deployment-123")
 
     assert result["health_status"] == "WARNING"
-    assert any(
-        alert["code"] == "MODERATE_DATA_DRIFT"
-        for alert in result["alerts"]
+    alert = next(
+        alert for alert in result["alerts"]
+        if alert["code"] == "MODERATE_DATA_DRIFT"
     )
+    assert alert["severity"] == "WARNING"
 
 
 def test_significant_drift_generates_critical_alert(
@@ -292,10 +298,11 @@ def test_significant_drift_generates_critical_alert(
         result = health.get_model_health("deployment-123")
 
     assert result["health_status"] == "CRITICAL"
-    assert any(
-        alert["code"] == "SIGNIFICANT_DATA_DRIFT"
-        for alert in result["alerts"]
+    alert = next(
+        alert for alert in result["alerts"]
+        if alert["code"] == "SIGNIFICANT_DATA_DRIFT"
     )
+    assert alert["severity"] == "CRITICAL"
 
 
 
@@ -329,6 +336,10 @@ def test_low_confidence_significant_drift_generates_warning(
     assert alert["severity"] == "WARNING"
     assert alert["value"] == 4
     assert alert["threshold"] == 30
+    assert not any(
+        alert["code"] == "SIGNIFICANT_DATA_DRIFT"
+        for alert in result["alerts"]
+    )
 
 
 def test_unseen_features_remain_critical_with_insufficient_sample(
@@ -359,6 +370,8 @@ def test_unseen_features_remain_critical_with_insufficient_sample(
         and alert["severity"] == "CRITICAL"
         for alert in result["alerts"]
     )
+    assert result["metrics"]["drift"]["overall_drift_level"] == "SIGNIFICANT"
+    assert result["metrics"]["drift"]["unseen_features"] == ["new_feature"]
 
 def test_missing_deployment_raises_value_error():
     with patch.object(
@@ -462,10 +475,12 @@ def test_unavailable_drift_assessment_creates_warning(
         result = health.get_model_health(active_deployment["deployment_id"])
 
     assert result["health_status"] == "WARNING"
-    assert any(
-        alert["code"] == "DRIFT_ASSESSMENT_UNAVAILABLE"
-        for alert in result["alerts"]
+    alert = next(
+        alert for alert in result["alerts"]
+        if alert["code"] == "DRIFT_ASSESSMENT_UNAVAILABLE"
     )
+    assert alert["severity"] == "WARNING"
+    assert result["metrics"]["drift"]["overall_drift_level"] == "UNKNOWN"
 
 def test_threshold_uses_default_when_environment_variable_is_missing(
     monkeypatch,

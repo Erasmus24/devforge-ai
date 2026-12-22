@@ -91,6 +91,33 @@ def test_get_monitoring_snapshot_returns_none_for_unknown_id():
     assert result is None
 
 
+def test_get_monitoring_snapshot_returns_none_for_malformed_json(
+    monitoring_snapshot,
+):
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_monitoring_snapshots
+            SET snapshot_data = ?
+            WHERE snapshot_id = ?
+            """,
+            (
+                "{malformed",
+                monitoring_snapshot["snapshot_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = history.get_monitoring_snapshot(
+        monitoring_snapshot["snapshot_id"]
+    )
+
+    assert result is None
+
+
 def test_list_monitoring_snapshots_returns_records(
     monitoring_snapshot,
 ):
@@ -98,6 +125,70 @@ def test_list_monitoring_snapshots_returns_records(
 
     assert len(result) == 1
     assert result[0]["snapshot_id"] == monitoring_snapshot["snapshot_id"]
+
+
+def test_list_monitoring_snapshots_excludes_malformed_json(
+    monitoring_snapshot,
+):
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_monitoring_snapshots
+            SET snapshot_data = ?
+            WHERE snapshot_id = ?
+            """,
+            (
+                "{malformed",
+                monitoring_snapshot["snapshot_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = history.list_monitoring_snapshots()
+
+    assert result == []
+
+
+def test_list_monitoring_snapshots_preserves_valid_records_when_one_is_malformed(
+    health_result,
+):
+    valid_result = {
+        **health_result,
+        "evaluated_at": "2026-12-21T10:00:00+00:00",
+    }
+    valid = history.create_monitoring_snapshot(valid_result)
+
+    malformed_result = {
+        **health_result,
+        "evaluated_at": "2026-12-21T11:00:00+00:00",
+    }
+    malformed = history.create_monitoring_snapshot(malformed_result)
+
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_monitoring_snapshots
+            SET snapshot_data = ?
+            WHERE snapshot_id = ?
+            """,
+            (
+                "[malformed",
+                malformed["snapshot_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = history.list_monitoring_snapshots()
+
+    assert [snapshot["snapshot_id"] for snapshot in result] == [
+        valid["snapshot_id"]
+    ]
 
 
 def test_list_monitoring_snapshots_filters_by_deployment(
@@ -471,6 +562,30 @@ def test_get_monitoring_analytics_ignores_malformed_alert_entries(
         "INFO": 0,
     }
     assert result["daily_trends"][0]["alert_count"] == 1
+
+
+def test_get_monitoring_analytics_ignores_unrecognized_alert_severity(
+    health_result,
+):
+    snapshot = {
+        **health_result,
+        "alerts": [
+            {"code": "DRIFT", "severity": "URGENT"},
+            {"code": "LATENCY", "severity": "WARNING"},
+        ],
+    }
+
+    history.create_monitoring_snapshot(snapshot)
+
+    result = history.get_monitoring_analytics()
+
+    assert result["summary"]["alert_count"] == 2
+    assert result["alert_severity_distribution"] == {
+        "CRITICAL": 0,
+        "WARNING": 1,
+        "INFO": 0,
+    }
+    assert result["daily_trends"][0]["alert_count"] == 2
 
 @pytest.mark.parametrize(
     "health_status",

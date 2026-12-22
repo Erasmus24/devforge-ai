@@ -1,9 +1,13 @@
 ﻿import json
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.services import ml_deployment_service as deployments
+
+
+logger = logging.getLogger(__name__)
 
 
 def initialize_monitoring_history_database() -> None:
@@ -58,7 +62,24 @@ def _deserialize_snapshot(row: sqlite3.Row | None) -> dict | None:
         return None
 
     result = dict(row)
-    result["snapshot_data"] = json.loads(result["snapshot_data"])
+    try:
+        snapshot_data = json.loads(result["snapshot_data"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "Ignoring malformed monitoring snapshot JSON for snapshot %s.",
+            result.get("snapshot_id"),
+            exc_info=exc,
+        )
+        return None
+
+    if not isinstance(snapshot_data, dict):
+        logger.warning(
+            "Ignoring monitoring snapshot with non-object JSON data: %s.",
+            result.get("snapshot_id"),
+        )
+        return None
+
+    result["snapshot_data"] = snapshot_data
     return result
 
 
@@ -240,8 +261,12 @@ def list_monitoring_snapshots(
         rows = connection.execute(query, parameters).fetchall()
 
         return [
-            _deserialize_snapshot(row)
-            for row in rows
+            snapshot
+            for snapshot in (
+                _deserialize_snapshot(row)
+                for row in rows
+            )
+            if snapshot is not None
         ]
     finally:
         connection.close()
@@ -345,6 +370,7 @@ def get_monitoring_analytics(
         "WARNING": 0,
         "INFO": 0,
     }
+    recognized_alert_severities = set(alert_severity_counts)
     deployment_counts = {}
     daily_trends = {}
     total_alerts = 0
@@ -390,7 +416,11 @@ def get_monitoring_analytics(
 
         try:
             snapshot_data = json.loads(row["snapshot_data"])
-        except (TypeError, ValueError):
+        except (TypeError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Ignoring malformed snapshot JSON in analytics for snapshot row.",
+                exc_info=exc,
+            )
             snapshot_data = {}
 
         if not isinstance(snapshot_data, dict):
@@ -409,13 +439,13 @@ def get_monitoring_analytics(
         daily["alert_count"] += alert_count
 
         for alert in valid_alerts:
-            severity = str(
-                alert.get("severity", "INFO")
-            ).upper()
+            severity = alert.get("severity")
+            if not isinstance(severity, str):
+                continue
 
-            alert_severity_counts[severity] = (
-                alert_severity_counts.get(severity, 0) + 1
-            )
+            severity = severity.upper()
+            if severity in recognized_alert_severities:
+                alert_severity_counts[severity] += 1
 
     snapshot_count = len(rows)
 

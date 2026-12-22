@@ -1,4 +1,8 @@
-﻿from fastapi.testclient import TestClient
+﻿import asyncio
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from app.main import app
 
@@ -1148,3 +1152,311 @@ def test_get_monitoring_analytics_maps_unexpected_error_to_500(monkeypatch):
     assert response.json()["detail"] == (
         "Unable to retrieve monitoring analytics."
     )
+
+
+def test_monitoring_scheduler_status_returns_status(monkeypatch):
+    expected = {
+        "running": True,
+        "cycle_active": False,
+        "interval_seconds": 60,
+        "last_cycle": {
+            "cycle_status": "COMPLETED",
+            "total_active_deployments": 1,
+            "successful": 1,
+            "partial": 0,
+            "skipped": 0,
+            "failed": 0,
+            "results": [],
+        },
+    }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "get_scheduler_status",
+        lambda: expected,
+    )
+
+    response = client.get(f"{BASE_URL}/scheduler/status")
+
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_monitoring_scheduler_status_when_not_running(monkeypatch):
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "get_scheduler_status",
+        lambda: {
+            "running": False,
+            "cycle_active": False,
+            "interval_seconds": None,
+            "last_cycle": None,
+        },
+    )
+
+    response = client.get(f"{BASE_URL}/scheduler/status")
+
+    assert response.status_code == 200
+    assert response.json()["running"] is False
+    assert response.json()["cycle_active"] is False
+    assert response.json()["last_cycle"] is None
+
+
+def test_monitoring_scheduler_status_returns_previous_cycle(monkeypatch):
+    previous_cycle = {
+        "cycle_status": "COMPLETED_WITH_ERRORS",
+        "total_active_deployments": 2,
+        "successful": 1,
+        "partial": 1,
+        "skipped": 0,
+        "failed": 0,
+        "results": [],
+    }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "get_scheduler_status",
+        lambda: {
+            "running": True,
+            "cycle_active": False,
+            "interval_seconds": 60,
+            "last_cycle": previous_cycle,
+        },
+    )
+
+    response = client.get(f"{BASE_URL}/scheduler/status")
+
+    assert response.status_code == 200
+    assert response.json()["last_cycle"] == previous_cycle
+    assert (
+        response.json()["last_cycle"]["cycle_status"]
+        == "COMPLETED_WITH_ERRORS"
+    )
+
+
+def test_monitoring_scheduler_status_maps_retrieval_failure(monkeypatch):
+    def failing_status():
+        raise RuntimeError("Status unavailable")
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "get_scheduler_status",
+        failing_status,
+    )
+
+    response = client.get(f"{BASE_URL}/scheduler/status")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "Unable to retrieve monitoring scheduler status."
+    )
+
+
+def test_manual_monitoring_cycle_success(monkeypatch):
+    expected = {
+        "cycle_status": "COMPLETED",
+        "total_active_deployments": 1,
+        "successful": 1,
+        "partial": 0,
+        "skipped": 0,
+        "failed": 0,
+        "results": [],
+    }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "is_monitoring_cycle_active",
+        lambda: False,
+    )
+
+    async def successful_cycle(*, reject_if_active=False):
+        return expected
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "run_monitoring_cycle",
+        successful_cycle,
+    )
+
+    response = client.post(f"{BASE_URL}/scheduler/run")
+
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_manual_monitoring_cycle_completed_with_errors(monkeypatch):
+    expected = {
+        "cycle_status": "COMPLETED_WITH_ERRORS",
+        "total_active_deployments": 2,
+        "successful": 1,
+        "partial": 1,
+        "skipped": 0,
+        "failed": 0,
+        "results": [],
+    }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "is_monitoring_cycle_active",
+        lambda: False,
+    )
+
+    async def partial_cycle(*, reject_if_active=False):
+        return expected
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "run_monitoring_cycle",
+        partial_cycle,
+    )
+
+    response = client.post(f"{BASE_URL}/scheduler/run")
+
+    assert response.status_code == 207
+    assert response.json() == expected
+
+
+def test_manual_monitoring_cycle_failed(monkeypatch):
+    expected = {
+        "cycle_status": "FAILED",
+        "total_active_deployments": 0,
+        "successful": 0,
+        "partial": 0,
+        "skipped": 0,
+        "failed": 0,
+        "results": [],
+        "error": "Deployment listing failed",
+    }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "is_monitoring_cycle_active",
+        lambda: False,
+    )
+
+    async def failed_cycle(*, reject_if_active=False):
+        return expected
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "run_monitoring_cycle",
+        failed_cycle,
+    )
+
+    response = client.post(f"{BASE_URL}/scheduler/run")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == expected
+
+
+def test_manual_monitoring_cycle_execution_failure(monkeypatch):
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "is_monitoring_cycle_active",
+        lambda: False,
+    )
+
+    async def failing_cycle(*, reject_if_active=False):
+        raise RuntimeError("Unexpected cycle failure")
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "run_monitoring_cycle",
+        failing_cycle,
+    )
+
+    response = client.post(f"{BASE_URL}/scheduler/run")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "Unable to execute monitoring cycle."
+    )
+
+
+def test_manual_monitoring_cycle_rejects_concurrent_execution(monkeypatch):
+    async def should_not_run(*, reject_if_active=False):
+        assert reject_if_active is True
+        raise ml_monitoring.scheduler.MonitoringCycleAlreadyRunningError(
+            "A monitoring cycle is already in progress."
+        )
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "run_monitoring_cycle",
+        should_not_run,
+    )
+
+    response = client.post(f"{BASE_URL}/scheduler/run")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "A monitoring cycle is already in progress."
+    )
+
+
+@pytest.mark.asyncio
+async def test_manual_monitoring_requests_are_atomically_serialized(monkeypatch):
+    from app.api import ml_monitoring
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    execution_count = 0
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "_CYCLE_LOCK",
+        asyncio.Lock(),
+    )
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "_LAST_CYCLE_RESULT",
+        None,
+    )
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "_list_active_deployments",
+        lambda: [{"deployment_id": "deployment-1"}],
+    )
+
+    async def slow_evaluate(deployment):
+        nonlocal execution_count
+        execution_count += 1
+
+        if execution_count == 1:
+            started.set()
+            await release.wait()
+
+        return {
+            "deployment_id": deployment["deployment_id"],
+            "status": "SUCCESS",
+            "health_status": "HEALTHY",
+        }
+
+    monkeypatch.setattr(
+        ml_monitoring.scheduler,
+        "_evaluate_deployment",
+        slow_evaluate,
+    )
+
+    first_request = asyncio.create_task(
+        ml_monitoring.run_monitoring_scheduler_cycle()
+    )
+    await started.wait()
+
+    with pytest.raises(HTTPException) as competing_error:
+        await ml_monitoring.run_monitoring_scheduler_cycle()
+
+    assert competing_error.value.status_code == 409
+    assert execution_count == 1
+
+    release.set()
+    first_result = await first_request
+
+    assert first_result["cycle_status"] == "COMPLETED"
+    assert ml_monitoring.scheduler.is_monitoring_cycle_active() is False
+
+    subsequent_result = await ml_monitoring.run_monitoring_scheduler_cycle()
+
+    assert subsequent_result["cycle_status"] == "COMPLETED"
+    assert execution_count == 2
+    assert ml_monitoring.scheduler.is_monitoring_cycle_active() is False

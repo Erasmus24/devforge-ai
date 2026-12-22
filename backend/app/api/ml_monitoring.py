@@ -2,6 +2,7 @@
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from app.services import ml_monitoring_service as monitoring
 from app.services import ml_drift_detection_service as drift
@@ -15,6 +16,7 @@ from app.services import (
 from app.services import (
     ml_alert_service as alert_service,
 )
+from app.services import ml_monitoring_scheduler as scheduler
 
 
 router = APIRouter(
@@ -347,6 +349,60 @@ def get_monitoring_thresholds() -> dict[str, Any]:
             "unit": "percent",
         },
     }
+
+
+@router.get("/scheduler/status")
+def get_monitoring_scheduler_status() -> dict[str, Any]:
+    """Retrieve monitoring scheduler and last-cycle status."""
+    try:
+        return scheduler.get_scheduler_status()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve monitoring scheduler status.",
+        ) from exc
+
+
+@router.post("/scheduler/run")
+async def run_monitoring_scheduler_cycle() -> Any:
+    """Trigger one monitoring cycle using the existing cycle service."""
+    try:
+        cycle_result = await scheduler.run_monitoring_cycle(
+            reject_if_active=True,
+        )
+    except scheduler.MonitoringCycleAlreadyRunningError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to execute monitoring cycle.",
+        ) from exc
+
+    cycle_status = cycle_result.get("cycle_status")
+
+    if cycle_status == "FAILED":
+        raise HTTPException(
+            status_code=500,
+            detail=cycle_result,
+        )
+
+    if cycle_status == "COMPLETED_WITH_ERRORS":
+        return JSONResponse(
+            status_code=207,
+            content=cycle_result,
+        )
+
+    if cycle_status != "COMPLETED":
+        raise HTTPException(
+            status_code=500,
+            detail="Monitoring cycle returned an unknown status.",
+        )
+
+    return cycle_result
+
 
 @router.get("/analytics")
 def get_monitoring_analytics(

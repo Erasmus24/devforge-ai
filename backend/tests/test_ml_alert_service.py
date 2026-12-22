@@ -310,3 +310,137 @@ def test_synchronize_alerts_rejects_non_json_values(sample_alert):
             [invalid_alert],
             "2026-12-21T10:00:00+00:00",
         )
+
+
+def test_get_alert_handles_malformed_json_fields(sample_alert):
+    alerts.synchronize_alerts(
+        "deployment-test-001",
+        [sample_alert],
+        "2026-12-21T10:00:00+00:00",
+    )
+    alert_id = alerts.list_alerts()[0]["alert_id"]
+
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_alerts
+            SET value = ?, threshold = ?, alert_data = ?
+            WHERE alert_id = ?
+            """,
+            (
+                "{malformed",
+                "[malformed",
+                "[]",
+                alert_id,
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = alerts.get_alert(alert_id)
+
+    assert result is not None
+    assert result["value"] is None
+    assert result["threshold"] is None
+    assert result["alert_data"] == {}
+
+
+def test_list_alerts_handles_malformed_json_fields(sample_alert):
+    alerts.synchronize_alerts(
+        "deployment-test-001",
+        [sample_alert],
+        "2026-12-21T10:00:00+00:00",
+    )
+    alert_id = alerts.list_alerts()[0]["alert_id"]
+
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_alerts
+            SET value = ?, threshold = ?, alert_data = ?
+            WHERE alert_id = ?
+            """,
+            (
+                "{malformed",
+                "[malformed",
+                "{malformed",
+                alert_id,
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = alerts.list_alerts()
+
+    assert len(result) == 1
+    assert result[0]["value"] is None
+    assert result[0]["threshold"] is None
+    assert result[0]["alert_data"] == {}
+
+
+def test_list_alerts_preserves_valid_alert_when_another_has_malformed_json(
+    sample_alert,
+):
+    valid_alert = alerts.synchronize_alerts(
+        "deployment-test-001",
+        [sample_alert],
+        "2026-12-21T10:00:00+00:00",
+    )
+    assert valid_alert["created"] == 1
+
+    malformed_alert = {
+        **sample_alert,
+        "code": "HIGH_LATENCY",
+        "metric": "average_latency_ms",
+        "value": 3500.0,
+    }
+    alerts.synchronize_alerts(
+        "deployment-test-001",
+        [malformed_alert],
+        "2026-12-21T10:05:00+00:00",
+    )
+
+    records = alerts.list_alerts()
+    malformed_record = next(
+        record for record in records
+        if record["code"] == "HIGH_LATENCY"
+    )
+
+    connection = deployments.get_database_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE model_alerts
+            SET value = ?, threshold = ?, alert_data = ?
+            WHERE alert_id = ?
+            """,
+            (
+                "{malformed",
+                "[malformed",
+                "{malformed",
+                malformed_record["alert_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = alerts.list_alerts()
+
+    assert len(result) == 2
+    valid_record = next(
+        record for record in result
+        if record["code"] == "HIGH_FAILURE_RATE"
+    )
+    malformed_record = next(
+        record for record in result
+        if record["code"] == "HIGH_LATENCY"
+    )
+    assert valid_record["value"] == 12.5
+    assert malformed_record["value"] is None
+    assert malformed_record["threshold"] is None
+    assert malformed_record["alert_data"] == {}
