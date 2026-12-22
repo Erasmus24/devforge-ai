@@ -189,3 +189,34 @@ def test_predict_endpoint_rejects_invalid_record_structures(
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "Prediction record 0 must be a non-empty object.",
+        "Feature 'feature_a' must contain a scalar value.",
+        "All prediction records must contain identical features.",
+    ],
+)
+def test_predict_endpoint_maps_validation_errors_to_400(
+    client,
+    monkeypatch,
+    error_message,
+):
+    def fake_predict(deployment_id, records):
+        raise ValueError(error_message)
+
+    monkeypatch.setattr(
+        ml_deployments.inference,
+        "predict",
+        fake_predict,
+    )
+
+    response = client.post(
+        "/api/ai/model-studio/deployments/deployment-test-001/predict",
+        json={"records": [{"feature_a": 10}]},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == error_message
