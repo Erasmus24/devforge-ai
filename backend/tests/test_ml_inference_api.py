@@ -159,3 +159,33 @@ def test_predict_endpoint_handles_model_errors(client, monkeypatch):
     assert response.json()["detail"] == (
         "Unable to complete the deployment operation."
     )
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [[]],
+        [None],
+        "invalid",
+    ],
+)
+def test_predict_endpoint_rejects_invalid_record_structures(
+    client,
+    monkeypatch,
+    records,
+):
+    def unexpected_predict(deployment_id, records):
+        pytest.fail("Inference should not run for malformed request data.")
+
+    monkeypatch.setattr(
+        ml_deployments.inference,
+        "predict",
+        unexpected_predict,
+    )
+
+    response = client.post(
+        "/api/ai/model-studio/deployments/deployment-test-001/predict",
+        json={"records": records},
+    )
+
+    assert response.status_code == 422
