@@ -6,7 +6,11 @@ from app.services import ml_inference_service as inference
 
 @pytest.fixture(autouse=True)
 def mock_prediction_history(monkeypatch):
-    events = []
+    class HistoryEvents(list):
+        pass
+
+    events = HistoryEvents()
+    events.create_calls = []
 
     def fake_create_prediction_record(
         *,
@@ -15,6 +19,13 @@ def mock_prediction_history(monkeypatch):
         model_version,
         input_records,
     ):
+        events.create_calls.append({
+            "deployment_id": deployment_id,
+            "model_name": model_name,
+            "model_version": model_version,
+            "input_records": input_records,
+        })
+
         return {
             "prediction_id": "prediction-test-001",
             "deployment_id": deployment_id,
@@ -107,12 +118,26 @@ def test_predict_returns_structured_predictions(active_deployment, mock_predicti
     assert result["predictions"] == [35, 45]
     assert result["execution_time_ms"] >= 0
 
+    assert len(mock_prediction_history.create_calls) == 1
+    assert mock_prediction_history.create_calls[0] == {
+        "deployment_id": "deployment-test-001",
+        "model_name": "devforge-model",
+        "model_version": "1",
+        "input_records": [
+            {"feature_a": 10, "feature_b": 25},
+            {"feature_a": 15, "feature_b": 30},
+        ],
+    }
+
     assert len(mock_prediction_history) == 1
-    assert mock_prediction_history[0]["status"] == "SUCCEEDED"
-    assert mock_prediction_history[0]["predictions"] == [35, 45]
-    assert mock_prediction_history[0]["prediction_id"] == (
-        "prediction-test-001"
+    success_event = mock_prediction_history[0]
+
+    assert success_event["status"] == "SUCCEEDED"
+    assert success_event["predictions"] == result["predictions"]
+    assert success_event["execution_time_ms"] == (
+        result["execution_time_ms"]
     )
+    assert success_event["prediction_id"] == result["prediction_id"]
 
 
 def test_predict_rejects_missing_deployment(monkeypatch, mock_prediction_history):
