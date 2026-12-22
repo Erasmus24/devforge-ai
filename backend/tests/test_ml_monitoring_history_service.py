@@ -293,3 +293,118 @@ def test_get_monitoring_analytics_aggregates_snapshots(
     assert len(result["daily_trends"]) == 1
     assert result["daily_trends"][0]["snapshot_count"] == 2
     assert result["daily_trends"][0]["alert_count"] == 2
+
+
+def test_get_monitoring_analytics_returns_empty_defaults():
+    result = history.get_monitoring_analytics()
+
+    assert result == {
+        "filters": {
+            "deployment_id": None,
+            "start_time": None,
+            "end_time": None,
+        },
+        "summary": {
+            "snapshot_count": 0,
+            "alert_count": 0,
+            "deployment_count": 0,
+        },
+        "health_distribution": {
+            "HEALTHY": 0,
+            "WARNING": 0,
+            "CRITICAL": 0,
+        },
+        "alert_severity_distribution": {
+            "CRITICAL": 0,
+            "WARNING": 0,
+            "INFO": 0,
+        },
+        "deployment_breakdown": [],
+        "daily_trends": [],
+    }
+
+
+def test_get_monitoring_analytics_aggregates_multiple_deployments_and_filters(
+    health_result,
+):
+    first = {
+        **health_result,
+        "deployment": {**health_result["deployment"], "deployment_id": "deployment-A"},
+        "health_status": "WARNING",
+        "evaluated_at": "2026-12-21T10:00:00+00:00",
+        "alerts": [{"code": "DRIFT", "severity": "WARNING"}],
+    }
+    second = {
+        **health_result,
+        "deployment": {**health_result["deployment"], "deployment_id": "deployment-A"},
+        "health_status": "CRITICAL",
+        "evaluated_at": "2026-12-22T10:00:00+00:00",
+        "alerts": [{"code": "LATENCY", "severity": "CRITICAL"}],
+    }
+    third = {
+        **health_result,
+        "deployment": {**health_result["deployment"], "deployment_id": "deployment-B"},
+        "health_status": "HEALTHY",
+        "evaluated_at": "2026-12-22T11:00:00+00:00",
+        "alerts": [],
+    }
+
+    for snapshot in (first, second, third):
+        history.create_monitoring_snapshot(snapshot)
+
+    result = history.get_monitoring_analytics()
+
+    assert result["summary"] == {
+        "snapshot_count": 3,
+        "alert_count": 2,
+        "deployment_count": 2,
+    }
+    assert result["deployment_breakdown"] == [
+        {"deployment_id": "deployment-A", "snapshot_count": 2},
+        {"deployment_id": "deployment-B", "snapshot_count": 1},
+    ]
+    assert result["daily_trends"] == [
+        {
+            "date": "2026-12-21",
+            "snapshot_count": 1,
+            "healthy_count": 0,
+            "warning_count": 1,
+            "critical_count": 0,
+            "alert_count": 1,
+        },
+        {
+            "date": "2026-12-22",
+            "snapshot_count": 2,
+            "healthy_count": 1,
+            "warning_count": 0,
+            "critical_count": 1,
+            "alert_count": 1,
+        },
+    ]
+
+    filtered = history.get_monitoring_analytics(
+        deployment_id="deployment-A",
+        start_time="2026-12-22T00:00:00+00:00",
+        end_time="2026-12-22T23:59:59+00:00",
+    )
+
+    assert filtered["summary"] == {
+        "snapshot_count": 1,
+        "alert_count": 1,
+        "deployment_count": 1,
+    }
+    assert filtered["health_distribution"] == {
+        "HEALTHY": 0,
+        "WARNING": 0,
+        "CRITICAL": 1,
+    }
+    assert filtered["alert_severity_distribution"] == {
+        "CRITICAL": 1,
+        "WARNING": 0,
+        "INFO": 0,
+    }
+    assert filtered["deployment_breakdown"] == [
+        {"deployment_id": "deployment-A", "snapshot_count": 1},
+    ]
+    assert len(filtered["daily_trends"]) == 1
+    assert filtered["daily_trends"][0]["date"] == "2026-12-22"
