@@ -394,14 +394,15 @@ def get_monitoring_analytics(
         if not isinstance(alerts, list):
             alerts = []
 
-        alert_count = len(alerts)
+        valid_alerts = [
+            alert for alert in alerts
+            if isinstance(alert, dict)
+        ]
+        alert_count = len(valid_alerts)
         total_alerts += alert_count
         daily["alert_count"] += alert_count
 
-        for alert in alerts:
-            if not isinstance(alert, dict):
-                continue
-
+        for alert in valid_alerts:
             severity = str(
                 alert.get("severity", "INFO")
             ).upper()

@@ -445,3 +445,29 @@ def test_get_monitoring_analytics_handles_non_object_snapshot_data(
 
     assert result["summary"]["snapshot_count"] == 1
     assert result["summary"]["alert_count"] == 0
+
+
+def test_get_monitoring_analytics_ignores_malformed_alert_entries(
+    health_result,
+):
+    snapshot = {
+        **health_result,
+        "alerts": [
+            {"code": "DRIFT", "severity": "WARNING"},
+            "malformed",
+            None,
+            42,
+        ],
+    }
+
+    history.create_monitoring_snapshot(snapshot)
+
+    result = history.get_monitoring_analytics()
+
+    assert result["summary"]["alert_count"] == 1
+    assert result["alert_severity_distribution"] == {
+        "CRITICAL": 0,
+        "WARNING": 1,
+        "INFO": 0,
+    }
+    assert result["daily_trends"][0]["alert_count"] == 1
