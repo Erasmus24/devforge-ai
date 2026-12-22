@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 
 import pytest
 
@@ -330,3 +330,161 @@ def test_scheduler_status_before_start():
     assert status["running"] is False
     assert status["interval_seconds"] is None
     assert status["last_cycle"] is None
+
+@pytest.mark.asyncio
+async def test_end_to_end_drift_monitoring_persists_snapshot_and_alert(
+    tmp_path,
+    monkeypatch,
+):
+    import json
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    import pandas as pd
+
+    from app.services import (
+        ml_alert_service as alerts,
+        ml_deployment_service as deployments,
+        ml_drift_detection_service as drift,
+        ml_monitoring_history_service as history,
+        ml_prediction_history_service as prediction_history,
+        ml_training_service as training,
+    )
+
+    deployment_id = "deployment-integration"
+    model_id = str(uuid4())
+
+    deployment = {
+        "deployment_id": deployment_id,
+        "deployment_name": "devforge-model-integration",
+        "model_name": "devforge-model",
+        "model_version": "1",
+        "alias": "champion",
+        "status": "ACTIVE",
+        "error_message": None,
+    }
+
+    database_dir = tmp_path / "model_studio"
+
+    monkeypatch.setattr(deployments, "DATABASE_DIR", database_dir)
+    monkeypatch.setattr(
+        deployments,
+        "DATABASE_PATH",
+        database_dir / "deployments.db",
+    )
+    monkeypatch.setattr(
+        drift,
+        "MODEL_STORAGE",
+        tmp_path / "models",
+    )
+
+    baseline_dir = drift.MODEL_STORAGE / model_id
+    baseline_dir.mkdir(parents=True)
+
+    baseline = training._build_drift_baseline(
+        pd.DataFrame({
+            "feature_x": list(range(100)),
+        }),
+        model_id,
+        datetime.now(timezone.utc),
+    )
+
+    (baseline_dir / "drift_baseline.json").write_text(
+        json.dumps(baseline),
+        encoding="utf-8",
+    )
+
+    deployments.initialize_deployment_database()
+    prediction_history.initialize_prediction_history_database()
+    alerts.initialize_alert_database()
+    history.initialize_monitoring_history_database()
+
+    monkeypatch.setattr(
+        deployments,
+        "get_deployment",
+        lambda deployment_id: deployment,
+    )
+    monkeypatch.setattr(
+        deployments,
+        "list_deployments",
+        lambda limit, offset: [deployment],
+    )
+    monkeypatch.setattr(
+        scheduler.runtime,
+        "is_deployment_loaded",
+        lambda deployment_id: True,
+    )
+    monkeypatch.setattr(
+        drift.tracking,
+        "get_model_version_details",
+        lambda model_name, version: {
+            "run_id": "integration-run-id",
+        },
+    )
+    monkeypatch.setattr(
+        drift.tracking,
+        "get_training_run_details",
+        lambda run_id: {
+            "tags": {
+                "model_id": model_id,
+            },
+        },
+    )
+
+    for value in range(1000, 1035):
+        record = prediction_history.create_prediction_record(
+            deployment_id=deployment_id,
+            model_name="devforge-model",
+            model_version="1",
+            input_records=[
+                {"feature_x": value},
+            ],
+        )
+
+        prediction_history.update_prediction_record(
+            record["prediction_id"],
+            status="SUCCEEDED",
+            predictions=[float(value)],
+            execution_time_ms=10.0,
+        )
+
+    cycle = await scheduler.run_monitoring_cycle()
+
+    assert cycle["total_active_deployments"] == 1
+    assert cycle["successful"] == 1
+    assert cycle["skipped"] == 0
+    assert cycle["failed"] == 0
+
+    deployment_result = cycle["results"][0]
+
+    assert deployment_result["status"] == "SUCCESS"
+    assert deployment_result["health_status"] == "CRITICAL"
+
+    snapshot = history.get_monitoring_snapshot(
+        deployment_result["snapshot_id"],
+    )
+
+    assert snapshot is not None
+    assert snapshot["deployment_id"] == deployment_id
+    assert snapshot["health_status"] == "CRITICAL"
+
+    snapshot_data = snapshot["snapshot_data"]
+
+    assert (
+        snapshot_data["metrics"]["drift"]["overall_drift_level"]
+        == "SIGNIFICANT"
+    )
+    assert any(
+        alert["code"] == "SIGNIFICANT_DATA_DRIFT"
+        for alert in snapshot_data["alerts"]
+    )
+
+    persisted_alerts = alerts.list_alerts(
+        deployment_id=deployment_id,
+        status="OPEN",
+    )
+
+    assert any(
+        alert["code"] == "SIGNIFICANT_DATA_DRIFT"
+        for alert in persisted_alerts
+    )
