@@ -208,3 +208,157 @@ def test_json_safe_converts_non_finite_predictions():
     )
 
     assert result == [None, None, 10.0]
+
+def test_predict_marks_history_failed_when_model_raises(
+    active_deployment,
+    monkeypatch,
+    mock_prediction_history,
+):
+    class FailingModel:
+        def predict(self, frame):
+            raise RuntimeError("Model prediction failed.")
+
+    monkeypatch.setattr(
+        inference.runtime,
+        "get_loaded_model",
+        lambda deployment_id: FailingModel(),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Model prediction failed",
+    ):
+        inference.predict(
+            "deployment-test-001",
+            [{"feature_a": 10, "feature_b": 25}],
+        )
+
+    assert len(mock_prediction_history) == 1
+    assert mock_prediction_history[0]["status"] == "FAILED"
+    assert mock_prediction_history[0]["error_message"] == (
+        "Model prediction failed."
+    )
+
+def test_predict_marks_history_failed_for_unsupported_output(
+    active_deployment,
+    monkeypatch,
+    mock_prediction_history,
+):
+    class UnsupportedOutputModel:
+        def predict(self, frame):
+            return {1, 2, 3}
+
+    monkeypatch.setattr(
+        inference.runtime,
+        "get_loaded_model",
+        lambda deployment_id: UnsupportedOutputModel(),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Unsupported prediction output type: set",
+    ):
+        inference.predict(
+            "deployment-test-001",
+            [{"feature_a": 10, "feature_b": 25}],
+        )
+
+    assert len(mock_prediction_history) == 1
+    assert mock_prediction_history[0]["status"] == "FAILED"
+    assert "Unsupported prediction output type: set" in (
+        mock_prediction_history[0]["error_message"]
+    )
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.float64(float("nan")),
+        np.float32(float("inf")),
+        np.float64(float("-inf")),
+    ],
+)
+def test_predict_rejects_non_finite_numpy_input(
+    active_deployment,
+    value,
+):
+    with pytest.raises(ValueError, match="finite number"):
+        inference.predict(
+            "deployment-test-001",
+            [{"feature_a": value}],
+        )
+
+def test_predict_preserves_success_history_update_error(
+    active_deployment,
+    monkeypatch,
+):
+    update_attempts = []
+
+    def failing_update(
+        prediction_id,
+        *,
+        status,
+        predictions=None,
+        execution_time_ms=None,
+        error_message=None,
+    ):
+        update_attempts.append(status)
+
+        if status == "SUCCEEDED":
+            raise RuntimeError("History success update failed.")
+
+        return {"status": status}
+
+    monkeypatch.setattr(
+        inference.history,
+        "update_prediction_record",
+        failing_update,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="History success update failed",
+    ):
+        inference.predict(
+            "deployment-test-001",
+            [{"feature_a": 10, "feature_b": 25}],
+        )
+
+    assert update_attempts == ["SUCCEEDED", "FAILED"]
+
+def test_predict_preserves_original_error_when_failure_history_update_also_fails(
+    active_deployment,
+    monkeypatch,
+):
+    update_attempts = []
+
+    def failing_update(
+        prediction_id,
+        *,
+        status,
+        predictions=None,
+        execution_time_ms=None,
+        error_message=None,
+    ):
+        update_attempts.append(status)
+
+        if status == "SUCCEEDED":
+            raise RuntimeError("Original success update error.")
+
+        raise RuntimeError("Secondary failure update error.")
+
+    monkeypatch.setattr(
+        inference.history,
+        "update_prediction_record",
+        failing_update,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Original success update error",
+    ):
+        inference.predict(
+            "deployment-test-001",
+            [{"feature_a": 10, "feature_b": 25}],
+        )
+
+    assert update_attempts == ["SUCCEEDED", "FAILED"]

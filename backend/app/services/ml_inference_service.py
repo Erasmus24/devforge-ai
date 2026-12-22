@@ -1,7 +1,8 @@
-﻿from math import isfinite
+from math import isfinite
 from time import perf_counter
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from app.services import ml_deployment_runtime as runtime
@@ -46,10 +47,11 @@ def _validate_records(records: list[dict[str, Any]]) -> None:
                     f"Feature '{feature}' must contain a scalar value."
                 )
 
-            if isinstance(value, float) and not isfinite(value):
-                raise ValueError(
-                    f"Feature '{feature}' must contain a finite number."
-                )
+            if isinstance(value, (int, float, np.number)):
+                if not isfinite(value):
+                    raise ValueError(
+                        f"Feature '{feature}' must contain a finite number."
+                    )
 
 
 def _to_json_safe(value: Any) -> Any:
