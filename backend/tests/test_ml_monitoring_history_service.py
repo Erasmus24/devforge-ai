@@ -471,3 +471,52 @@ def test_get_monitoring_analytics_ignores_malformed_alert_entries(
         "INFO": 0,
     }
     assert result["daily_trends"][0]["alert_count"] == 1
+
+@pytest.mark.parametrize(
+    "health_status",
+    [
+        "UNKNOWN",
+        "DEGRADED",
+    ],
+)
+def test_get_monitoring_analytics_ignores_unrecognized_health_status(
+    monitoring_snapshot,
+    health_status,
+):
+    connection = deployments.get_database_connection()
+
+    try:
+        connection.execute(
+            """
+            UPDATE model_monitoring_snapshots
+            SET health_status = ?
+            WHERE snapshot_id = ?
+            """,
+            (
+                health_status,
+                monitoring_snapshot["snapshot_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = history.get_monitoring_analytics()
+
+    assert result["summary"]["snapshot_count"] == 1
+    assert result["summary"]["deployment_count"] == 1
+    assert result["health_distribution"] == {
+        "HEALTHY": 0,
+        "WARNING": 0,
+        "CRITICAL": 0,
+    }
+    assert result["daily_trends"] == [
+        {
+            "date": monitoring_snapshot["evaluated_at"][:10],
+            "snapshot_count": 1,
+            "healthy_count": 0,
+            "warning_count": 0,
+            "critical_count": 0,
+            "alert_count": 1,
+        }
+    ]

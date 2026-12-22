@@ -350,9 +350,15 @@ def get_monitoring_analytics(
     total_alerts = 0
 
     for row in rows:
-        status = row["health_status"].upper()
+        raw_status = row["health_status"]
+        status = (
+            raw_status.upper()
+            if isinstance(raw_status, str)
+            else None
+        )
 
-        health_counts[status] = health_counts.get(status, 0) + 1
+        if status in health_counts:
+            health_counts[status] += 1
 
         deployment_counts[row["deployment_id"]] = (
             deployment_counts.get(row["deployment_id"], 0) + 1
@@ -378,9 +384,9 @@ def get_monitoring_analytics(
 
         daily = daily_trends[day]
         daily["snapshot_count"] += 1
-        daily[f"{status.lower()}_count"] = (
-            daily.get(f"{status.lower()}_count", 0) + 1
-        )
+        if status in health_counts:
+            status_key = f"{status.lower()}_count"
+            daily[status_key] += 1
 
         try:
             snapshot_data = json.loads(row["snapshot_data"])
