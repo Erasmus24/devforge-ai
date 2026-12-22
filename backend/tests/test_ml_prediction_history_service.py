@@ -213,3 +213,33 @@ def test_prediction_record_is_persisted_as_json(
         assert parsed == prediction_record["input_records"]
     finally:
         connection.close()
+
+
+def test_failed_prediction_discards_supplied_predictions(
+    prediction_record,
+):
+    result = history.update_prediction_record(
+        prediction_record["prediction_id"],
+        status="FAILED",
+        predictions=[100, 200],
+        error_message="Inference failed.",
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["predictions"] is None
+    assert result["error_message"] == "Inference failed."
+
+
+def test_update_prediction_record_truncates_long_error_message(
+    prediction_record,
+):
+    error_message = "E" * 6000
+
+    result = history.update_prediction_record(
+        prediction_record["prediction_id"],
+        status="FAILED",
+        error_message=error_message,
+    )
+
+    assert len(result["error_message"]) == 5000
+    assert result["error_message"] == error_message[:5000]
