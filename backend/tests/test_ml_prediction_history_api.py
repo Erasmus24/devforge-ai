@@ -255,3 +255,62 @@ def test_list_prediction_history_accepts_maximum_limit(
 
     assert response.status_code == 200
     assert response.json()["limit"] == 500
+
+
+def test_list_prediction_history_preserves_empty_deployment_filter(
+    client,
+    monkeypatch,
+):
+    def fake_list(**kwargs):
+        assert kwargs == {
+            "deployment_id": "",
+            "limit": 100,
+            "offset": 0,
+        }
+        return []
+
+    monkeypatch.setattr(
+        ml_prediction_history.history,
+        "list_prediction_history",
+        fake_list,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/predictions/",
+        params={"deployment_id": ""},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [],
+        "count": 0,
+        "limit": 100,
+        "offset": 0,
+    }
+
+
+def test_get_prediction_history_handles_whitespace_identifier(
+    client,
+    monkeypatch,
+):
+    received_ids = []
+
+    def fake_get(prediction_id):
+        received_ids.append(prediction_id)
+        return None
+
+    monkeypatch.setattr(
+        ml_prediction_history.history,
+        "get_prediction_record",
+        fake_get,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/predictions/%20%20%20"
+    )
+
+    assert response.status_code == 404
+    assert received_ids == ["   "]
+    assert response.json()["detail"] == (
+        "Prediction history record not found."
+    )
