@@ -242,10 +242,9 @@ export default function ProjectTestingPage() {
         <div className="flex items-center gap-4">
           <Link
             href="/"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/20 bg-cyan-400/10 text-lg text-cyan-300 transition hover:bg-cyan-400/20"
-            title="Back to AI Workspace"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
           >
-            ←
+            &larr; Back to Home
           </Link>
 
           <div>

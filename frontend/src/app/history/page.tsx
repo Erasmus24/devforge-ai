@@ -95,9 +95,9 @@ export default function HistoryPage() {
         <nav className="flex items-center gap-4 text-sm">
           <a
             href="/"
-            className="text-slate-400 transition hover:text-cyan-300"
+            className="rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
           >
-            AI Workspace
+            &larr; Back to Home
           </a>
 
           <span className="text-cyan-300">

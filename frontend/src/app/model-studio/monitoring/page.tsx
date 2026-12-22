@@ -899,6 +899,25 @@ export default function ModelMonitoringPage() {
             </p>
           </div>
 
+          <a href="/" style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "7px 11px",
+              border: "1px solid #155e75",
+              borderRadius: 6,
+              background: "rgba(8, 145, 178, 0.10)",
+              color: "#67e8f9",
+              fontSize: 11,
+              fontWeight: 700,
+              textDecoration: "none",
+              whiteSpace: "nowrap",
+            }}
+          >
+            &larr; Back to Home
+          </a>
+
+
+
           <a
             href="/model-studio"
             style={{

@@ -322,9 +322,21 @@ export default function KnowledgePage() {
 
           <Link
             href="/"
-            className="glow-interactive rounded-lg border border-white/10 px-4 py-2 text-xs text-slate-400 transition hover:border-cyan-400/40 hover:text-cyan-300"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "7px 11px",
+              border: "1px solid #155e75",
+              borderRadius: 7,
+              background: "rgba(8, 145, 178, 0.10)",
+              color: "#67e8f9",
+              fontSize: 11,
+              fontWeight: 700,
+              textDecoration: "none",
+              whiteSpace: "nowrap",
+            }}
           >
-            ← AI Workspace
+            &larr; Back to Home
           </Link>
         </div>
       </header>
