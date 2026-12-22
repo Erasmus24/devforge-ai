@@ -47,7 +47,9 @@ async def generate_with_model(
     client,
     model: str,
     prompt: str,
-    system_instruction: str
+    system_instruction: str,
+    temperature: float = 0.2,
+    max_output_tokens: int = 2048,
 ) -> str:
 
     response = await asyncio.wait_for(
@@ -56,8 +58,8 @@ async def generate_with_model(
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
-                temperature=0.2,
-                max_output_tokens=2048,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
             ),
         ),
         timeout=MODEL_TIMEOUT_SECONDS,
@@ -73,7 +75,9 @@ async def generate_with_model(
 
 async def generate_ai_response(
     prompt: str,
-    system_instruction: str | None = None
+    system_instruction: str | None = None,
+    temperature: float = 0.2,
+    max_output_tokens: int = 2048,
 ) -> str:
 
     api_key = os.getenv("GEMINI_API_KEY")
@@ -109,7 +113,9 @@ async def generate_ai_response(
                 client,
                 model,
                 prompt,
-                instruction
+                instruction,
+                temperature,
+                max_output_tokens,
             )
 
             logger.info(

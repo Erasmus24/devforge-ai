@@ -1,0 +1,458 @@
+﻿"use client";
+
+import { FormEvent, useState } from "react";
+import Link from "next/link";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+type PlaygroundResponse = {
+  answer: string;
+  provider: string;
+  strategy: string;
+};
+
+type PlaygroundEntry = {
+  id: number;
+  prompt: string;
+  answer: string;
+  provider: string;
+  temperature: number;
+  maxOutputTokens: number;
+  createdAt: string;
+};
+
+export default function AIStudioPage() {
+  const [prompt, setPrompt] = useState("");
+  const [systemInstruction, setSystemInstruction] = useState("");
+  const [temperature, setTemperature] = useState(0.2);
+  const [maxOutputTokens, setMaxOutputTokens] = useState(2048);
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [history, setHistory] = useState<PlaygroundEntry[]>([]);
+  const [activeResult, setActiveResult] =
+    useState<PlaygroundEntry | null>(null);
+
+  async function handleGenerate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (isLoading || !prompt.trim()) return;
+
+    setIsLoading(true);
+    setError("");
+    setActiveResult(null);
+
+    try {
+      const response = await fetch(`${API_URL}/api/ai/playground`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          system_instruction: systemInstruction.trim() || null,
+          temperature,
+          max_output_tokens: maxOutputTokens,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : "The AI request could not be completed."
+        );
+      }
+
+      const result = data as PlaygroundResponse;
+
+      if (typeof result.answer !== "string" || !result.answer.trim()) {
+        throw new Error("The AI provider returned an empty response.");
+      }
+
+      const entry: PlaygroundEntry = {
+        id: Date.now(),
+        prompt: prompt.trim(),
+        answer: result.answer,
+        provider: result.provider || "Gemini",
+        temperature,
+        maxOutputTokens,
+        createdAt: new Date().toLocaleString(),
+      };
+
+      setActiveResult(entry);
+      setHistory((previous) => [entry, ...previous]);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An unexpected error occurred while generating the response."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  function clearHistory() {
+    setHistory([]);
+    setActiveResult(null);
+  }
+
+  return (
+    <main className="min-h-screen bg-[#080b12] text-slate-100">
+      <header className="sticky top-0 z-20 border-b border-slate-800 bg-[#0b111b]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-8">
+          <div className="flex items-center gap-4">
+            <Link
+              href="/"
+              className="inline-flex items-center rounded-lg border border-cyan-800 bg-cyan-950/30 px-3 py-2 text-xs font-bold text-cyan-300 transition hover:border-cyan-500 hover:bg-cyan-950/60"
+            >
+              &larr; Back to Home
+            </Link>
+
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xl font-bold text-cyan-400">✧</span>
+                <h1 className="text-lg font-bold tracking-wide text-white">
+                  DevForge AI Studio
+                </h1>
+              </div>
+              <p className="text-xs text-slate-500">
+                Generative AI experimentation workspace
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 rounded-full border border-emerald-800/60 bg-emerald-950/30 px-3 py-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span className="text-xs font-medium text-emerald-300">
+              Playground available
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-[1600px] px-5 py-8 lg:px-8">
+        <section className="mb-8">
+          <p className="mb-2 text-xs font-bold uppercase tracking-[0.25em] text-cyan-500">
+            Generative AI Platform
+          </p>
+          <h2 className="text-3xl font-bold tracking-tight text-white">
+            Model Playground
+          </h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
+            Experiment with prompts, configure generation parameters and
+            inspect model responses in a dedicated workspace.
+          </p>
+        </section>
+
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,0.8fr)]">
+          <section className="space-y-6">
+            <form
+              onSubmit={handleGenerate}
+              className="rounded-2xl border border-slate-800 bg-[#0b111b] p-5 shadow-xl shadow-black/20 sm:p-7"
+            >
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-white">
+                    Prompt configuration
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Configure your input and generation settings.
+                  </p>
+                </div>
+                <span className="rounded-md border border-cyan-900 bg-cyan-950/30 px-2.5 py-1 text-xs font-medium text-cyan-300">
+                  Gemini
+                </span>
+              </div>
+
+              <label
+                htmlFor="system-instruction"
+                className="mb-2 block text-sm font-medium text-slate-300"
+              >
+                System instructions
+                <span className="ml-2 text-xs font-normal text-slate-500">
+                  Optional
+                </span>
+              </label>
+              <textarea
+                id="system-instruction"
+                value={systemInstruction}
+                onChange={(event) => setSystemInstruction(event.target.value)}
+                placeholder="Define how the AI should behave, its role and response style..."
+                rows={3}
+                maxLength={4000}
+                className="mb-6 w-full resize-y rounded-xl border border-slate-700 bg-[#080d16] p-4 text-sm text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-cyan-600 focus:ring-1 focus:ring-cyan-600"
+              />
+
+              <label
+                htmlFor="prompt"
+                className="mb-2 block text-sm font-medium text-slate-300"
+              >
+                Prompt
+              </label>
+              <textarea
+                id="prompt"
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                placeholder="Enter your prompt here..."
+                rows={9}
+                maxLength={12000}
+                required
+                className="w-full resize-y rounded-xl border border-slate-700 bg-[#080d16] p-4 text-sm leading-7 text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-cyan-600 focus:ring-1 focus:ring-cyan-600"
+              />
+              <div className="mt-2 flex justify-end text-xs text-slate-500">
+                {prompt.length.toLocaleString()} / 12,000 characters
+              </div>
+
+              <div className="my-7 border-t border-slate-800" />
+
+              <h3 className="mb-5 text-sm font-semibold text-white">
+                Generation parameters
+              </h3>
+
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                <div>
+                  <div className="mb-3 flex items-center justify-between">
+                    <label
+                      htmlFor="temperature"
+                      className="text-sm font-medium text-slate-300"
+                    >
+                      Temperature
+                    </label>
+                    <span className="rounded-md bg-cyan-950/50 px-2 py-1 text-xs font-semibold tabular-nums text-cyan-300">
+                      {temperature.toFixed(1)}
+                    </span>
+                  </div>
+                  <input
+                    id="temperature"
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={temperature}
+                    onChange={(event) =>
+                      setTemperature(Number(event.target.value))
+                    }
+                    className="w-full accent-cyan-400"
+                  />
+                  <div className="mt-2 flex justify-between text-xs text-slate-500">
+                    <span>Precise</span>
+                    <span>Creative</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="max-tokens"
+                    className="mb-3 block text-sm font-medium text-slate-300"
+                  >
+                    Maximum output tokens
+                  </label>
+                  <input
+                    id="max-tokens"
+                    type="number"
+                    min="1"
+                    max="8192"
+                    step="1"
+                    value={maxOutputTokens}
+                    onChange={(event) =>
+                      setMaxOutputTokens(
+                        Math.min(
+                          8192,
+                          Math.max(1, Number(event.target.value) || 1)
+                        )
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-[#080d16] px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-600"
+                  />
+                  <p className="mt-2 text-xs text-slate-500">
+                    Range: 1–8192 tokens
+                  </p>
+                </div>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-6 rounded-lg border border-red-900/70 bg-red-950/30 px-4 py-3 text-sm text-red-300"
+                >
+                  {error}
+                </div>
+              )}
+
+              <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">
+                  Requests use your configured Gemini API connection.
+                </p>
+                <button
+                  type="submit"
+                  disabled={isLoading || !prompt.trim()}
+                  className="inline-flex min-w-40 items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-500 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isLoading ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-900/30 border-t-slate-950" />
+                      Generating...
+                    </>
+                  ) : (
+                    <>
+                      <span>✧</span>
+                      Generate response
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0b111b]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Model response
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Generated output appears here.
+                  </p>
+                </div>
+                {activeResult && (
+                  <span className="rounded-md border border-emerald-900 bg-emerald-950/30 px-2.5 py-1 text-xs text-emerald-300">
+                    {activeResult.provider}
+                  </span>
+                )}
+              </div>
+
+              <div className="min-h-64 p-5 sm:p-7">
+                {isLoading ? (
+                  <div className="flex min-h-52 flex-col items-center justify-center gap-3 text-center">
+                    <span className="h-8 w-8 animate-spin rounded-full border-2 border-cyan-900 border-t-cyan-400" />
+                    <p className="text-sm text-cyan-300">
+                      Generating your response...
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      The model is processing your prompt.
+                    </p>
+                  </div>
+                ) : activeResult ? (
+                  <div className="markdown-content">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {activeResult.answer}
+                    </ReactMarkdown>
+                  </div>
+                ) : (
+                  <div className="flex min-h-52 flex-col items-center justify-center text-center">
+                    <span className="mb-4 text-3xl text-cyan-500/70">✧</span>
+                    <p className="text-sm font-medium text-slate-300">
+                      Your response will appear here
+                    </p>
+                    <p className="mt-2 max-w-sm text-xs leading-5 text-slate-500">
+                      Enter a prompt, adjust your generation settings and
+                      select Generate response to start experimenting.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+          </section>
+
+          <aside className="space-y-6">
+            <section className="rounded-2xl border border-slate-800 bg-[#0b111b] p-5">
+              <h3 className="text-sm font-semibold text-white">
+                Playground overview
+              </h3>
+              <p className="mt-2 text-xs leading-5 text-slate-500">
+                Your first AI Studio workspace uses the existing Gemini
+                integration and automatic model fallback strategy.
+              </p>
+
+              <div className="mt-5 space-y-3">
+                <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080d16] p-3">
+                  <span className="text-xs text-slate-400">Provider</span>
+                  <span className="text-xs font-semibold text-cyan-300">
+                    Gemini
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080d16] p-3">
+                  <span className="text-xs text-slate-400">Temperature</span>
+                  <span className="text-xs font-semibold text-slate-200">
+                    {temperature.toFixed(1)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#080d16] p-3">
+                  <span className="text-xs text-slate-400">Output limit</span>
+                  <span className="text-xs font-semibold text-slate-200">
+                    {maxOutputTokens.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-slate-800 bg-[#0b111b] p-5">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">
+                    Session history
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {history.length} generated response
+                    {history.length === 1 ? "" : "s"} in this session
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearHistory}
+                  disabled={history.length === 0}
+                  className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-400 transition hover:border-red-800 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Clear
+                </button>
+              </div>
+
+              {history.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-800 px-4 py-8 text-center text-xs text-slate-500">
+                  Your generated responses will be listed here.
+                </p>
+              ) : (
+                <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
+                  {history.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => setActiveResult(entry)}
+                      className={`w-full rounded-lg border p-3 text-left transition ${
+                        activeResult?.id === entry.id
+                          ? "border-cyan-700 bg-cyan-950/30"
+                          : "border-slate-800 bg-[#080d16] hover:border-slate-600"
+                      }`}
+                    >
+                      <p className="line-clamp-2 text-xs font-medium leading-5 text-slate-200">
+                        {entry.prompt}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-500">
+                          {entry.provider}
+                        </span>
+                        <span className="text-[10px] text-slate-600">
+                          {entry.createdAt}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </aside>
+        </div>
+
+        <footer className="mt-10 border-t border-slate-800 py-5 text-center text-xs text-slate-600">
+          DevForge AI Studio · Generative AI experimentation environment
+        </footer>
+      </div>
+    </main>
+  );
+}

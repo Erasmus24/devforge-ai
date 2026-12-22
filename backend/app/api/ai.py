@@ -34,6 +34,18 @@ class ChatResponse(BaseModel):
     answer: str
 
 
+class PlaygroundRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    system_instruction: str | None = Field(default=None, max_length=4000)
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_output_tokens: int = Field(default=2048, ge=1, le=8192)
+
+
+class PlaygroundResponse(BaseModel):
+    answer: str
+    provider: str = "Gemini"
+    strategy: str = "automatic_fallback"
+
 class TestExecutionRequest(BaseModel):
     source_code: str = Field(min_length=1, max_length=50000)
     test_code: str = Field(min_length=1, max_length=50000)
@@ -82,6 +94,37 @@ async def chat(request: ChatRequest):
             ),
         )
 
+
+@router.post("/playground", response_model=PlaygroundResponse)
+async def playground(request: PlaygroundRequest):
+    try:
+        answer = await generate_ai_response(
+            prompt=request.prompt,
+            system_instruction=request.system_instruction,
+            temperature=request.temperature,
+            max_output_tokens=request.max_output_tokens,
+        )
+
+        return PlaygroundResponse(answer=answer)
+
+    except ValueError:
+        logger.exception("AI Playground configuration error")
+
+        raise HTTPException(
+            status_code=503,
+            detail="AI service configuration is incomplete.",
+        )
+
+    except Exception:
+        logger.exception("AI Playground generation failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AI providers are currently unavailable. "
+                "Please try again shortly."
+            ),
+        )
 
 @router.post("/coding", response_model=ChatResponse)
 async def coding(request: ChatRequest):

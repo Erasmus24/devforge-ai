@@ -135,6 +135,12 @@ const navigationLinks = [
     description: "Design and execute visual AI workflows",
   },
   {
+    href: "/ai-studio",
+    icon: "✧",
+    label: "AI Studio",
+    description: "Explore, configure and experiment with generative AI models",
+  },
+  {
     href: "/model-studio",
     icon: "ML",
     label: "Model Studio",
@@ -351,7 +357,7 @@ export default function Home() {
           {capabilities.map(([icon, label]) => (
             <div
               key={label}
-              className="glow-interactive mb-2 flex cursor-pointer items-center gap-3 rounded-lg border border-transparent px-3 py-3 text-sm text-slate-400 transition hover:bg-white/5 hover:text-slate-200"
+              className="mb-2 flex items-center gap-3 rounded-lg border border-transparent px-3 py-3 text-sm text-slate-400"
             >
               <span className="text-cyan-400">{icon}</span>
               {label}
