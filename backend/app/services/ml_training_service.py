@@ -75,6 +75,112 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _build_drift_baseline(
+    training_features: pd.DataFrame,
+    model_id: str,
+    created_at: datetime,
+) -> dict[str, Any]:
+    """Capture feature distributions from the training split."""
+
+    feature_baselines = {}
+
+    for column in training_features.columns:
+        series = training_features[column]
+        missing_count = int(series.isna().sum())
+        observed = series.dropna()
+
+        baseline = {
+            "missing_count": missing_count,
+            "missing_rate": (
+                missing_count / len(series) if len(series) else 0.0
+            ),
+            "observed_count": int(len(observed)),
+        }
+
+        if pd.api.types.is_numeric_dtype(series):
+            numeric_values = pd.to_numeric(
+                observed,
+                errors="coerce",
+            ).to_numpy(dtype=float)
+
+            finite_mask = np.isfinite(numeric_values)
+            finite_values = numeric_values[finite_mask]
+            invalid_count = int((~finite_mask).sum())
+
+            baseline["invalid_numeric_count"] = invalid_count
+            baseline["invalid_numeric_rate"] = (
+                invalid_count / len(series) if len(series) else 0.0
+            )
+
+            if len(finite_values):
+                counts, edges = np.histogram(
+                    finite_values,
+                    bins=10,
+                )
+
+                baseline.update({
+                    "feature_type": "numeric",
+                    "bin_edges": edges.tolist(),
+                    "bin_counts": counts.astype(int).tolist(),
+                    "bin_proportions": (
+                        counts / len(finite_values)
+                    ).tolist(),
+                    "minimum": float(np.min(finite_values)),
+                    "maximum": float(np.max(finite_values)),
+                    "mean": float(np.mean(finite_values)),
+                    "std": float(np.std(finite_values)),
+                })
+            else:
+                baseline.update({
+                    "feature_type": "numeric",
+                    "bin_edges": [],
+                    "bin_counts": [],
+                    "bin_proportions": [],
+                    "minimum": None,
+                    "maximum": None,
+                    "mean": None,
+                    "std": None,
+                })
+
+        else:
+            all_category_counts = observed.astype(str).value_counts()
+            total_observed = int(all_category_counts.sum())
+
+            category_counts = all_category_counts.head(50)
+            other_count = int(
+                total_observed - category_counts.sum()
+            )
+
+            baseline.update({
+                "feature_type": "categorical",
+                "category_counts": {
+                    str(category): int(count)
+                    for category, count in category_counts.items()
+                },
+                "category_proportions": {
+                    str(category): float(count / total_observed)
+                    for category, count in category_counts.items()
+                } if total_observed else {},
+                "other_count": other_count,
+                "other_proportion": (
+                    other_count / total_observed
+                    if total_observed else 0.0
+                ),
+            })
+
+        feature_baselines[str(column)] = baseline
+
+    return _json_safe({
+        "schema_version": 1,
+        "model_id": model_id,
+        "created_at": created_at.isoformat(),
+        "training_rows": len(training_features),
+        "feature_columns": training_features.columns.tolist(),
+        "features": feature_baselines,
+    })
+
+
+
 def _build_estimator(
     task: str,
     algorithm: str,
@@ -436,6 +542,12 @@ def train_model_on_dataframe(
     model_directory = MODEL_STORAGE / model_id
     model_directory.mkdir(parents=True, exist_ok=False)
 
+    drift_baseline = _build_drift_baseline(
+        training_features=x_train,
+        model_id=model_id,
+        created_at=datetime.now(timezone.utc),
+    )
+
     artifact_filename = "model.joblib"
     artifact_path = model_directory / artifact_filename
 
@@ -457,6 +569,18 @@ def train_model_on_dataframe(
 
     try:
         joblib.dump(pipeline, artifact_path)
+
+        drift_baseline_path = (
+            model_directory / "drift_baseline.json"
+        )
+        drift_baseline_path.write_text(
+            json.dumps(
+                drift_baseline,
+                indent=2,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
 
         metadata_path = model_directory / "metadata.json"
         metadata_path.write_text(

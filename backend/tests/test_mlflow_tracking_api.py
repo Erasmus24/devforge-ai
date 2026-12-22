@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -406,6 +406,115 @@ def test_model_registry_lifecycle_unexpected_error_returns_500(
 
     response = client.get(
         "/api/ai/model-studio/mlflow/models/devforge-test-model/details"
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == (
+        "Unable to complete the MLflow lifecycle operation."
+    )
+
+
+# ---------------------------------------------------------------------------
+# MLflow training run details API tests
+# ---------------------------------------------------------------------------
+
+def test_get_training_run_details(client, monkeypatch):
+    expected = {
+        "run_id": "test-run-001",
+        "experiment_id": "1",
+        "status": "FINISHED",
+        "start_time": 1766000000000,
+        "end_time": 1766000010000,
+        "artifact_uri": "file:///mlruns/1/test-run-001/artifacts",
+        "params": {"model_type": "random_forest"},
+        "metrics": {"accuracy": 0.95},
+        "tags": {"environment": "test"},
+    }
+
+    def mock_get_run(run_id):
+        assert run_id == "test-run-001"
+        return expected
+
+    monkeypatch.setattr(
+        mlflow_tracking.tracking,
+        "get_training_run_details",
+        mock_get_run,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/mlflow/runs/test-run-001"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_get_training_run_details_invalid_id_returns_400(
+    client,
+    monkeypatch,
+):
+    def raise_validation_error(run_id):
+        raise ValueError("Run ID must be a non-empty string.")
+
+    monkeypatch.setattr(
+        mlflow_tracking.tracking,
+        "get_training_run_details",
+        raise_validation_error,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/mlflow/runs/invalid"
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Run ID must be a non-empty string."
+    )
+
+
+def test_get_training_run_details_missing_run_returns_404(
+    client,
+    monkeypatch,
+):
+    from mlflow.exceptions import MlflowException, RESOURCE_DOES_NOT_EXIST
+
+    def raise_missing_run(run_id):
+        raise MlflowException(
+            "Run not found",
+            error_code=RESOURCE_DOES_NOT_EXIST,
+        )
+
+    monkeypatch.setattr(
+        mlflow_tracking.tracking,
+        "get_training_run_details",
+        raise_missing_run,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/mlflow/runs/missing-run"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == (
+        "Requested MLflow resource was not found."
+    )
+
+
+def test_get_training_run_details_unexpected_error_returns_500(
+    client,
+    monkeypatch,
+):
+    def raise_error(run_id):
+        raise RuntimeError("Internal tracking failure")
+
+    monkeypatch.setattr(
+        mlflow_tracking.tracking,
+        "get_training_run_details",
+        raise_error,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/mlflow/runs/test-run-001"
     )
 
     assert response.status_code == 500

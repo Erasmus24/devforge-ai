@@ -66,6 +66,16 @@ def get_experiment_runs(
         ) from exc
 
 
+@router.get("/runs/{run_id}")
+def get_training_run_details(
+    run_id: str,
+) -> dict[str, Any]:
+    """Retrieve metadata for an individual MLflow training run."""
+    try:
+        return tracking.get_training_run_details(run_id)
+    except Exception as exc:
+        _handle_lifecycle_error(exc, "get training run details")
+
 @router.get("/models")
 def get_registered_models() -> list[dict[str, Any]]:
     """List registered MLflow models."""

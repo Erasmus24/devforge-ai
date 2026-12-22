@@ -175,6 +175,29 @@ def list_experiment_runs(
     ]
 
 
+
+def get_training_run_details(run_id: str) -> dict[str, Any]:
+    """Retrieve metadata for one MLflow training run."""
+
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("Run ID must be a non-empty string.")
+
+    client = get_mlflow_client()
+    run = client.get_run(run_id.strip())
+
+    return {
+        "run_id": run.info.run_id,
+        "experiment_id": run.info.experiment_id,
+        "status": run.info.status,
+        "start_time": run.info.start_time,
+        "end_time": run.info.end_time,
+        "artifact_uri": run.info.artifact_uri,
+        "params": dict(run.data.params),
+        "metrics": dict(run.data.metrics),
+        "tags": dict(run.data.tags),
+    }
+
+
 def list_registered_models() -> list[dict[str, Any]]:
     client = get_mlflow_client()
     models = client.search_registered_models(max_results=500)

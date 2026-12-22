@@ -304,3 +304,42 @@ def test_model_alias_rejects_non_ready_version(
             "champion",
             "1",
         )
+
+
+# ---------------------------------------------------------------------------
+# MLflow training run details service tests
+# ---------------------------------------------------------------------------
+
+def test_get_training_run_details(isolated_mlflow):
+    model_name = "devforge-run-details-test"
+
+    result = _create_registered_test_version(model_name)
+
+    details = tracking.get_training_run_details(
+        result["run_id"]
+    )
+
+    assert details["run_id"] == result["run_id"]
+    assert details["experiment_id"]
+    assert details["status"] == "FINISHED"
+    assert details["start_time"] is not None
+    assert details["artifact_uri"]
+    assert details["params"]["task"] == "classification"
+    assert details["metrics"]["accuracy"] == pytest.approx(1.0)
+    assert details["tags"]["source"] == "lifecycle_test"
+
+
+def test_get_training_run_details_rejects_empty_run_id():
+    with pytest.raises(
+        ValueError,
+        match="Run ID must be a non-empty string",
+    ):
+        tracking.get_training_run_details("")
+
+
+def test_get_training_run_details_rejects_whitespace_run_id():
+    with pytest.raises(
+        ValueError,
+        match="Run ID must be a non-empty string",
+    ):
+        tracking.get_training_run_details("   ")

@@ -109,6 +109,43 @@ def test_classification_training_and_model_persistence(
     assert metadata["task"] == "classification"
     assert metadata["target_column"] == "churn"
 
+    baseline_path = model_directory / "drift_baseline.json"
+
+    assert baseline_path.exists()
+
+    baseline = json.loads(
+        baseline_path.read_text(encoding="utf-8")
+    )
+
+    assert baseline["schema_version"] == 1
+    assert baseline["model_id"] == result.model_id
+    assert baseline["training_rows"] == result.train_rows
+    assert baseline["feature_columns"] == [
+        "age",
+        "income",
+        "city",
+    ]
+
+    assert "churn" not in baseline["features"]
+
+    age_baseline = baseline["features"]["age"]
+
+    assert age_baseline["feature_type"] == "numeric"
+    assert sum(age_baseline["bin_counts"]) == result.train_rows
+    assert sum(age_baseline["bin_proportions"]) == pytest.approx(1.0)
+    assert age_baseline["missing_count"] == 0
+    assert age_baseline["invalid_numeric_count"] == 0
+
+    city_baseline = baseline["features"]["city"]
+
+    assert city_baseline["feature_type"] == "categorical"
+    assert sum(city_baseline["category_counts"].values()) == (
+        result.train_rows
+    )
+    assert sum(
+        city_baseline["category_proportions"].values()
+    ) == pytest.approx(1.0)
+
     saved_model = joblib.load(artifact_path)
 
     predictions = saved_model.predict(
@@ -228,3 +265,34 @@ def test_training_rejects_non_numeric_regression_target(
         match="numeric target",
     ):
         ml_training_service.train_model(request)
+
+
+def test_drift_baseline_limits_categorical_cardinality():
+    dataframe = pd.DataFrame({
+        "customer_reference": [
+            f"customer-{index}"
+            for index in range(75)
+        ]
+    })
+
+    baseline = ml_training_service._build_drift_baseline(
+        training_features=dataframe,
+        model_id="test-model-id",
+        created_at=pd.Timestamp(
+            "2026-01-01T00:00:00Z"
+        ).to_pydatetime(),
+    )
+
+    feature = baseline["features"]["customer_reference"]
+
+    assert feature["feature_type"] == "categorical"
+    assert len(feature["category_counts"]) == 50
+    assert feature["other_count"] == 25
+    assert feature["other_proportion"] == pytest.approx(25 / 75)
+
+    total_proportion = (
+        sum(feature["category_proportions"].values())
+        + feature["other_proportion"]
+    )
+
+    assert total_proportion == pytest.approx(1.0)
