@@ -208,3 +208,50 @@ def test_get_prediction_history_handles_service_errors(
     assert response.json()["detail"] == (
         "Unable to retrieve prediction history."
     )
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": 0},
+        {"limit": -1},
+        {"offset": "invalid"},
+    ],
+)
+def test_list_prediction_history_rejects_invalid_pagination_values(
+    client,
+    params,
+):
+    response = client.get(
+        "/api/ai/model-studio/predictions/",
+        params=params,
+    )
+
+    assert response.status_code == 422
+
+
+def test_list_prediction_history_accepts_maximum_limit(
+    client,
+    monkeypatch,
+):
+    def fake_list(**kwargs):
+        assert kwargs == {
+            "deployment_id": None,
+            "limit": 500,
+            "offset": 0,
+        }
+        return []
+
+    monkeypatch.setattr(
+        ml_prediction_history.history,
+        "list_prediction_history",
+        fake_list,
+    )
+
+    response = client.get(
+        "/api/ai/model-studio/predictions/",
+        params={"limit": 500},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["limit"] == 500
