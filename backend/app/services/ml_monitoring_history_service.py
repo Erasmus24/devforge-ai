@@ -387,6 +387,9 @@ def get_monitoring_analytics(
         except (TypeError, ValueError):
             snapshot_data = {}
 
+        if not isinstance(snapshot_data, dict):
+            snapshot_data = {}
+
         alerts = snapshot_data.get("alerts", [])
         if not isinstance(alerts, list):
             alerts = []

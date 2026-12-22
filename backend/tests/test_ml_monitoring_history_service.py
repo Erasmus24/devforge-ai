@@ -408,3 +408,40 @@ def test_get_monitoring_analytics_aggregates_multiple_deployments_and_filters(
     ]
     assert len(filtered["daily_trends"]) == 1
     assert filtered["daily_trends"][0]["date"] == "2026-12-22"
+
+
+@pytest.mark.parametrize(
+    "snapshot_data",
+    [
+        "[]",
+        "null",
+        "42",
+        '"text"',
+    ],
+)
+def test_get_monitoring_analytics_handles_non_object_snapshot_data(
+    monitoring_snapshot,
+    snapshot_data,
+):
+    connection = deployments.get_database_connection()
+
+    try:
+        connection.execute(
+            """
+            UPDATE model_monitoring_snapshots
+            SET snapshot_data = ?
+            WHERE snapshot_id = ?
+            """,
+            (
+                snapshot_data,
+                monitoring_snapshot["snapshot_id"],
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = history.get_monitoring_analytics()
+
+    assert result["summary"]["snapshot_count"] == 1
+    assert result["summary"]["alert_count"] == 0
