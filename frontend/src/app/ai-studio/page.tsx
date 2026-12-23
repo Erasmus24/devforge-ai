@@ -13,6 +13,7 @@ type PlaygroundResponse = {
   model_id: string;
   provider: string;
   strategy: string;
+  conversation_id: string | null;
 };
 
 type CatalogueModel = {
@@ -29,6 +30,7 @@ type ModelCatalogueResponse = {
 
 type PlaygroundEntry = {
   id: number;
+  conversationId: string | null;
   prompt: string;
   answer: string;
   provider: string;
@@ -44,6 +46,28 @@ type SavedPrompt = {
   name: string;
   system_instruction: string | null;
   template: string;
+};
+
+type SavedConversationMessage = {
+  id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  model_id: string | null;
+  provider: string | null;
+  strategy: string | null;
+  system_instruction: string | null;
+  temperature: number | null;
+  max_output_tokens: number | null;
+  created_at: string;
+};
+
+type SavedConversation = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: SavedConversationMessage[];
 };
 
 export default function AIStudioPage() {
@@ -65,9 +89,11 @@ export default function AIStudioPage() {
   const [modelsError, setModelsError] = useState("");
 
   useEffect(() => {
-    const promptId = new URLSearchParams(window.location.search).get(
-      "promptId"
-    );
+    const searchParams = new URLSearchParams(window.location.search);
+
+    if (searchParams.get("conversationId")) return;
+
+    const promptId = searchParams.get("promptId");
 
     if (!promptId) return;
 
@@ -110,6 +136,119 @@ export default function AIStudioPage() {
     }
 
     loadSavedPrompt();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const conversationId = new URLSearchParams(window.location.search).get(
+      "conversationId"
+    );
+
+    if (!conversationId) return;
+
+    const savedConversationId = conversationId;
+    let cancelled = false;
+
+    async function loadConversation() {
+      try {
+        setIsLoading(true);
+        setError("");
+
+        const response = await fetch(
+          `${API_URL}/api/conversations/${encodeURIComponent(savedConversationId)}`
+        );
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : "The saved conversation could not be loaded."
+          );
+        }
+
+        const conversation = data as SavedConversation;
+
+        const userMessage = [...conversation.messages]
+          .reverse()
+          .find((message) => message.role === "user");
+
+        const assistantMessage = [...conversation.messages]
+          .reverse()
+          .find((message) => message.role === "assistant");
+
+        if (!userMessage || !assistantMessage) {
+          throw new Error(
+            "The saved conversation does not contain a complete exchange."
+          );
+        }
+
+        if (cancelled) return;
+
+        const restoredTemperature =
+          typeof assistantMessage.temperature === "number"
+            ? assistantMessage.temperature
+            : 0.2;
+
+        const restoredMaxOutputTokens =
+          typeof assistantMessage.max_output_tokens === "number"
+            ? assistantMessage.max_output_tokens
+            : 2048;
+
+        const entry: PlaygroundEntry = {
+          id: Date.now(),
+          conversationId: conversation.id,
+          prompt: userMessage.content,
+          answer: assistantMessage.content,
+          provider: assistantMessage.provider || "Gemini",
+          modelId: assistantMessage.model_id || "Unknown model",
+          strategy: assistantMessage.strategy || "automatic_fallback",
+          temperature: restoredTemperature,
+          maxOutputTokens: restoredMaxOutputTokens,
+          createdAt: new Date(
+            assistantMessage.created_at || conversation.updated_at
+          ).toLocaleString(),
+        };
+
+        setPrompt(userMessage.content);
+        setSystemInstruction(assistantMessage.system_instruction || "");
+        setTemperature(restoredTemperature);
+        setMaxOutputTokens(restoredMaxOutputTokens);
+
+        setSelectedModelId(
+          assistantMessage.strategy === "selected"
+            ? assistantMessage.model_id || ""
+            : ""
+        );
+
+        setActiveResult(entry);
+        setHistory((previous) => [
+          entry,
+          ...previous.filter(
+            (item) => item.conversationId !== conversation.id
+          ),
+        ]);
+        setLoadedPromptName("");
+      } catch (err) {
+        if (cancelled) return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "An unexpected error occurred while restoring the conversation."
+        );
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadConversation();
 
     return () => {
       cancelled = true;
@@ -210,6 +349,7 @@ export default function AIStudioPage() {
 
       const entry: PlaygroundEntry = {
         id: Date.now(),
+        conversationId: result.conversation_id || null,
         prompt: prompt.trim(),
         answer: result.answer,
         provider: result.provider || "Gemini",
@@ -252,7 +392,7 @@ export default function AIStudioPage() {
 
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xl font-bold text-cyan-400">✧</span>
+                <span className="text-xl font-bold text-cyan-400">✦</span>
                 <h1 className="text-lg font-bold tracking-wide text-white">
                   DevForge AI Studio
                 </h1>
@@ -268,8 +408,15 @@ export default function AIStudioPage() {
               href="/ai-studio/prompts"
               className="inline-flex items-center gap-2 rounded-lg border border-cyan-800 bg-cyan-950/30 px-4 py-2 text-xs font-bold text-cyan-300 transition hover:border-cyan-500 hover:bg-cyan-950/60"
             >
-              <span>✧</span>
+              <span>✎</span>
               Prompt Manager
+            </Link>
+
+            <Link
+              href="/ai-studio/history"
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-800 bg-cyan-950/30 px-4 py-2 text-xs font-bold text-cyan-300 transition hover:border-cyan-500 hover:bg-cyan-950/60"
+            >
+              Conversation History
             </Link>
 
             <Link
@@ -492,7 +639,7 @@ export default function AIStudioPage() {
                     </>
                   ) : (
                     <>
-                      <span>✧</span>
+                      <span>✦</span>
                       Generate response
                     </>
                   )}

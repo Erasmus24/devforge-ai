@@ -9,6 +9,7 @@ from app.services.llm_service import (
     generate_playground_response,
 )
 from app.services.model_catalogue_service import get_selectable_model_ids
+from app.services.conversation_store import create_conversation
 
 from app.services.test_execution_service import (
     execute_python_tests,
@@ -51,6 +52,7 @@ class PlaygroundResponse(BaseModel):
     model_id: str
     provider: str = "Gemini"
     strategy: str = "automatic_fallback"
+    conversation_id: str | None = None
 
 class TestExecutionRequest(BaseModel):
     source_code: str = Field(min_length=1, max_length=50000)
@@ -122,7 +124,32 @@ async def playground(request: PlaygroundRequest):
             model_id=request.model_id,
         )
 
-        return PlaygroundResponse(**result)
+        conversation_id = None
+
+        try:
+            conversation = create_conversation(
+                prompt=request.prompt,
+                answer=result["answer"],
+                model_id=result["model_id"],
+                provider=result.get("provider", "Gemini"),
+                strategy=result.get("strategy", "automatic_fallback"),
+                system_instruction=request.system_instruction,
+                temperature=request.temperature,
+                max_output_tokens=request.max_output_tokens,
+            )
+
+            conversation_id = conversation["id"]
+
+        except Exception:
+            logger.exception(
+                "Playground response generated, but conversation "
+                "persistence failed."
+            )
+
+        return PlaygroundResponse(
+            **result,
+            conversation_id=conversation_id,
+        )
 
     except ValueError:
         logger.exception("AI Playground configuration error")

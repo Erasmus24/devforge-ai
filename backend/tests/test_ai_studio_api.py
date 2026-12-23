@@ -214,3 +214,105 @@ def test_playground_returns_service_unavailable_on_provider_error(
         "AI providers are currently unavailable. "
         "Please try again shortly."
     )
+
+def test_playground_persists_successful_generation(
+    client,
+    monkeypatch,
+):
+    received = {}
+
+    async def mock_generate_playground_response(**kwargs):
+        return {
+            "answer": "RAG retrieves relevant context.",
+            "model_id": PRIMARY_MODEL,
+            "provider": "Gemini",
+            "strategy": "selected",
+        }
+
+    def mock_create_conversation(**kwargs):
+        received.update(kwargs)
+        return {
+            "id": "test-conversation-123",
+        }
+
+    monkeypatch.setattr(
+        ai_api,
+        "generate_playground_response",
+        mock_generate_playground_response,
+    )
+    monkeypatch.setattr(
+        ai_api,
+        "create_conversation",
+        mock_create_conversation,
+    )
+
+    response = client.post(
+        "/api/ai/playground",
+        json={
+            "prompt": "Explain RAG.",
+            "system_instruction": "Be concise.",
+            "temperature": 0.6,
+            "max_output_tokens": 1500,
+            "model_id": PRIMARY_MODEL,
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answer"] == "RAG retrieves relevant context."
+    assert data["conversation_id"] == "test-conversation-123"
+
+    assert received == {
+        "prompt": "Explain RAG.",
+        "answer": "RAG retrieves relevant context.",
+        "model_id": PRIMARY_MODEL,
+        "provider": "Gemini",
+        "strategy": "selected",
+        "system_instruction": "Be concise.",
+        "temperature": 0.6,
+        "max_output_tokens": 1500,
+    }
+
+
+def test_playground_keeps_answer_when_persistence_fails(
+    client,
+    monkeypatch,
+):
+    async def mock_generate_playground_response(**kwargs):
+        return {
+            "answer": "Generated successfully.",
+            "model_id": PRIMARY_MODEL,
+            "provider": "Gemini",
+            "strategy": "automatic_fallback",
+        }
+
+    def mock_create_conversation(**kwargs):
+        raise RuntimeError("Database temporarily unavailable.")
+
+    monkeypatch.setattr(
+        ai_api,
+        "generate_playground_response",
+        mock_generate_playground_response,
+    )
+    monkeypatch.setattr(
+        ai_api,
+        "create_conversation",
+        mock_create_conversation,
+    )
+
+    response = client.post(
+        "/api/ai/playground",
+        json={
+            "prompt": "Explain AI agents.",
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["answer"] == "Generated successfully."
+    assert data["model_id"] == PRIMARY_MODEL
+    assert data["conversation_id"] is None
