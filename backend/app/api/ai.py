@@ -4,7 +4,11 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.llm_service import generate_ai_response
+from app.services.llm_service import (
+    generate_ai_response,
+    generate_playground_response,
+)
+from app.services.model_catalogue_service import get_selectable_model_ids
 
 from app.services.test_execution_service import (
     execute_python_tests,
@@ -39,10 +43,12 @@ class PlaygroundRequest(BaseModel):
     system_instruction: str | None = Field(default=None, max_length=4000)
     temperature: float = Field(default=0.2, ge=0, le=2)
     max_output_tokens: int = Field(default=2048, ge=1, le=8192)
+    model_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class PlaygroundResponse(BaseModel):
     answer: str
+    model_id: str
     provider: str = "Gemini"
     strategy: str = "automatic_fallback"
 
@@ -97,15 +103,26 @@ async def chat(request: ChatRequest):
 
 @router.post("/playground", response_model=PlaygroundResponse)
 async def playground(request: PlaygroundRequest):
+
+    if (
+        request.model_id is not None
+        and request.model_id not in get_selectable_model_ids()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="The selected model is not available.",
+        )
+
     try:
-        answer = await generate_ai_response(
+        result = await generate_playground_response(
             prompt=request.prompt,
             system_instruction=request.system_instruction,
             temperature=request.temperature,
             max_output_tokens=request.max_output_tokens,
+            model_id=request.model_id,
         )
 
-        return PlaygroundResponse(answer=answer)
+        return PlaygroundResponse(**result)
 
     except ValueError:
         logger.exception("AI Playground configuration error")

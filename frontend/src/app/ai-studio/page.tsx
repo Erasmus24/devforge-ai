@@ -10,8 +10,21 @@ const API_URL =
 
 type PlaygroundResponse = {
   answer: string;
+  model_id: string;
   provider: string;
   strategy: string;
+};
+
+type CatalogueModel = {
+  id: string;
+  name: string;
+  role: string;
+  selectable: boolean;
+};
+
+type ModelCatalogueResponse = {
+  models: CatalogueModel[];
+  selection_enabled: boolean;
 };
 
 type PlaygroundEntry = {
@@ -19,6 +32,8 @@ type PlaygroundEntry = {
   prompt: string;
   answer: string;
   provider: string;
+  modelId: string;
+  strategy: string;
   temperature: number;
   maxOutputTokens: number;
   createdAt: string;
@@ -43,6 +58,11 @@ export default function AIStudioPage() {
   const [activeResult, setActiveResult] =
     useState<PlaygroundEntry | null>(null);
   const [loadedPromptName, setLoadedPromptName] = useState("");
+
+  const [models, setModels] = useState<CatalogueModel[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState("");
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsError, setModelsError] = useState("");
 
   useEffect(() => {
     const promptId = new URLSearchParams(window.location.search).get(
@@ -96,6 +116,54 @@ export default function AIStudioPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadModels() {
+      try {
+        const response = await fetch(`${API_URL}/api/models`);
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : "The model catalogue could not be loaded."
+          );
+        }
+
+        const catalogue = data as ModelCatalogueResponse;
+
+        if (!Array.isArray(catalogue.models)) {
+          throw new Error("The model catalogue returned an invalid response.");
+        }
+
+        if (cancelled) return;
+
+        setModels(catalogue.models.filter((model) => model.selectable));
+        setModelsError("");
+      } catch (err) {
+        if (cancelled) return;
+
+        setModelsError(
+          err instanceof Error
+            ? err.message
+            : "The model catalogue could not be loaded."
+        );
+      } finally {
+        if (!cancelled) {
+          setModelsLoading(false);
+        }
+      }
+    }
+
+    loadModels();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function handleGenerate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -116,6 +184,7 @@ export default function AIStudioPage() {
           system_instruction: systemInstruction.trim() || null,
           temperature,
           max_output_tokens: maxOutputTokens,
+          model_id: selectedModelId || null,
         }),
       });
 
@@ -135,11 +204,17 @@ export default function AIStudioPage() {
         throw new Error("The AI provider returned an empty response.");
       }
 
+      if (typeof result.model_id !== "string" || !result.model_id.trim()) {
+        throw new Error("The AI service did not identify the model used.");
+      }
+
       const entry: PlaygroundEntry = {
         id: Date.now(),
         prompt: prompt.trim(),
         answer: result.answer,
         provider: result.provider || "Gemini",
+        modelId: result.model_id,
+        strategy: result.strategy || "automatic_fallback",
         temperature,
         maxOutputTokens,
         createdAt: new Date().toLocaleString(),
@@ -252,6 +327,38 @@ export default function AIStudioPage() {
                 <span className="rounded-md border border-cyan-900 bg-cyan-950/30 px-2.5 py-1 text-xs font-medium text-cyan-300">
                   Gemini
                 </span>
+              </div>
+
+              <div className="mb-6">
+                <label
+                  htmlFor="playground-model"
+                  className="mb-2 block text-sm font-medium text-slate-300"
+                >
+                  AI model
+                </label>
+                <select
+                  id="playground-model"
+                  value={selectedModelId}
+                  onChange={(event) => setSelectedModelId(event.target.value)}
+                  disabled={modelsLoading || models.length === 0}
+                  className="w-full rounded-xl border border-slate-700 bg-[#080d16] px-4 py-3 text-sm text-slate-200 outline-none transition focus:border-cyan-600 focus:ring-1 focus:ring-cyan-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="">Automatic (recommended)</option>
+                  {models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.name} · {model.role} ({model.id})
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-2 text-xs text-slate-500">
+                  {modelsLoading
+                    ? "Loading available models..."
+                    : modelsError
+                      ? modelsError
+                      : selectedModelId
+                        ? "Explicit selection: only this model will be used. Automatic fallback is disabled."
+                        : "Automatically tries configured models in fallback order."}
+                </p>
               </div>
 
               <label
@@ -404,9 +511,19 @@ export default function AIStudioPage() {
                   </p>
                 </div>
                 {activeResult && (
-                  <span className="rounded-md border border-emerald-900 bg-emerald-950/30 px-2.5 py-1 text-xs text-emerald-300">
-                    {activeResult.provider}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md border border-emerald-900 bg-emerald-950/30 px-2.5 py-1 text-xs text-emerald-300">
+                      {activeResult.provider}
+                    </span>
+                    <span className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300">
+                      {activeResult.modelId}
+                    </span>
+                    <span className="rounded-md border border-cyan-900 bg-cyan-950/30 px-2.5 py-1 text-xs text-cyan-300">
+                      {activeResult.strategy === "selected"
+                        ? "Explicit selection"
+                        : "Automatic mode"}
+                    </span>
+                  </div>
                 )}
               </div>
 
@@ -449,8 +566,8 @@ export default function AIStudioPage() {
                 Playground overview
               </h3>
               <p className="mt-2 text-xs leading-5 text-slate-500">
-                Your first AI Studio workspace uses the existing Gemini
-                integration and automatic model fallback strategy.
+                Experiment with configured Gemini models. Use automatic
+                fallback or explicitly select a model for your generation.
               </p>
 
               <div className="mt-5 space-y-3">
@@ -516,14 +633,19 @@ export default function AIStudioPage() {
                       <p className="line-clamp-2 text-xs font-medium leading-5 text-slate-200">
                         {entry.prompt}
                       </p>
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-slate-500">
-                          {entry.provider}
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-400">
+                          {entry.modelId}
                         </span>
                         <span className="text-[10px] text-slate-600">
                           {entry.createdAt}
                         </span>
                       </div>
+                      <p className="mt-1 text-[10px] text-cyan-500">
+                        {entry.strategy === "selected"
+                          ? "Explicit selection"
+                          : "Automatic mode"}
+                      </p>
                     </button>
                   ))}
                 </div>

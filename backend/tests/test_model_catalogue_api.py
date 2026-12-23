@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -20,7 +20,7 @@ def test_model_catalogue_returns_successful_response(client):
 
     assert data["provider"] == "Google Gemini"
     assert data["total"] == 3
-    assert data["selection_enabled"] is False
+    assert data["selection_enabled"] is True
 
 
 def test_model_catalogue_contains_configured_models(client):
@@ -61,7 +61,7 @@ def test_catalogue_models_have_expected_metadata(client):
     for model in models:
         assert model["provider"] == "Google Gemini"
         assert model["configured"] is True
-        assert model["selectable"] is False
+        assert model["selectable"] is True
         assert "text_generation" in model["capabilities"]
 
         assert model["context_window"] is None

@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.api import ai as ai_api
+from app.services.llm_service import PRIMARY_MODEL
 
 
 @pytest.fixture
@@ -18,14 +19,19 @@ def test_playground_generates_response_with_custom_settings(
 ):
     received = {}
 
-    async def mock_generate_ai_response(**kwargs):
+    async def mock_generate_playground_response(**kwargs):
         received.update(kwargs)
-        return "Generated Playground response."
+        return {
+            "answer": "Generated Playground response.",
+            "model_id": PRIMARY_MODEL,
+            "provider": "Gemini",
+            "strategy": "selected",
+        }
 
     monkeypatch.setattr(
         ai_api,
-        "generate_ai_response",
-        mock_generate_ai_response,
+        "generate_playground_response",
+        mock_generate_playground_response,
     )
 
     response = client.post(
@@ -35,6 +41,7 @@ def test_playground_generates_response_with_custom_settings(
             "system_instruction": "You are an AI research assistant.",
             "temperature": 0.7,
             "max_output_tokens": 3000,
+            "model_id": PRIMARY_MODEL,
         },
     )
 
@@ -43,14 +50,16 @@ def test_playground_generates_response_with_custom_settings(
     data = response.json()
 
     assert data["answer"] == "Generated Playground response."
+    assert data["model_id"] == PRIMARY_MODEL
     assert data["provider"] == "Gemini"
-    assert data["strategy"] == "automatic_fallback"
+    assert data["strategy"] == "selected"
 
     assert received == {
         "prompt": "Explain retrieval augmented generation.",
         "system_instruction": "You are an AI research assistant.",
         "temperature": 0.7,
         "max_output_tokens": 3000,
+        "model_id": PRIMARY_MODEL,
     }
 
 
@@ -60,14 +69,19 @@ def test_playground_uses_default_settings(
 ):
     received = {}
 
-    async def mock_generate_ai_response(**kwargs):
+    async def mock_generate_playground_response(**kwargs):
         received.update(kwargs)
-        return "Default settings response."
+        return {
+            "answer": "Default settings response.",
+            "model_id": PRIMARY_MODEL,
+            "provider": "Gemini",
+            "strategy": "automatic_fallback",
+        }
 
     monkeypatch.setattr(
         ai_api,
-        "generate_ai_response",
-        mock_generate_ai_response,
+        "generate_playground_response",
+        mock_generate_playground_response,
     )
 
     response = client.post(
@@ -79,12 +93,50 @@ def test_playground_uses_default_settings(
 
     assert response.status_code == 200
 
+    data = response.json()
+
+    assert data["model_id"] == PRIMARY_MODEL
+    assert data["strategy"] == "automatic_fallback"
+
     assert received == {
         "prompt": "Explain machine learning.",
         "system_instruction": None,
         "temperature": 0.2,
         "max_output_tokens": 2048,
+        "model_id": None,
     }
+
+
+def test_playground_rejects_unknown_model_before_generation(
+    client,
+    monkeypatch,
+):
+    called = False
+
+    async def mock_generate_playground_response(**kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("Generation should not be called.")
+
+    monkeypatch.setattr(
+        ai_api,
+        "generate_playground_response",
+        mock_generate_playground_response,
+    )
+
+    response = client.post(
+        "/api/ai/playground",
+        json={
+            "prompt": "Explain AI agents.",
+            "model_id": "not-a-configured-model",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "The selected model is not available."
+    )
+    assert called is False
 
 
 @pytest.mark.parametrize(
@@ -95,6 +147,7 @@ def test_playground_uses_default_settings(
         {"prompt": "Test", "temperature": 2.1},
         {"prompt": "Test", "max_output_tokens": 0},
         {"prompt": "Test", "max_output_tokens": 8193},
+        {"prompt": "Test", "model_id": ""},
     ],
 )
 def test_playground_rejects_invalid_input(
@@ -113,13 +166,13 @@ def test_playground_returns_service_unavailable_on_configuration_error(
     client,
     monkeypatch,
 ):
-    async def mock_generate_ai_response(**kwargs):
+    async def mock_generate_playground_response(**kwargs):
         raise ValueError("Missing API key.")
 
     monkeypatch.setattr(
         ai_api,
-        "generate_ai_response",
-        mock_generate_ai_response,
+        "generate_playground_response",
+        mock_generate_playground_response,
     )
 
     response = client.post(
@@ -139,19 +192,20 @@ def test_playground_returns_service_unavailable_on_provider_error(
     client,
     monkeypatch,
 ):
-    async def mock_generate_ai_response(**kwargs):
+    async def mock_generate_playground_response(**kwargs):
         raise RuntimeError("Provider unavailable.")
 
     monkeypatch.setattr(
         ai_api,
-        "generate_ai_response",
-        mock_generate_ai_response,
+        "generate_playground_response",
+        mock_generate_playground_response,
     )
 
     response = client.post(
         "/api/ai/playground",
         json={
             "prompt": "Explain AI agents.",
+            "model_id": PRIMARY_MODEL,
         },
     )
 

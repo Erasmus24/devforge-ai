@@ -1,4 +1,4 @@
-﻿import os
+import os
 
 from app.services.llm_service import (
     PRIMARY_MODEL,
@@ -23,7 +23,7 @@ def _build_model_entry(
             else "default"
         ),
         "configured": bool(model_id),
-        "selectable": False,
+        "selectable": bool(model_id),
         "capabilities": ["text_generation"],
         "context_window": None,
         "supports_vision": None,
@@ -54,5 +54,17 @@ def get_model_catalogue() -> dict:
         "provider": "Google Gemini",
         "models": models,
         "total": len(models),
-        "selection_enabled": False,
+        "selection_enabled": any(
+            model["selectable"] for model in models
+        ),
+    }
+
+
+def get_selectable_model_ids() -> set[str]:
+    catalogue = get_model_catalogue()
+
+    return {
+        model["id"]
+        for model in catalogue["models"]
+        if model["selectable"]
     }
