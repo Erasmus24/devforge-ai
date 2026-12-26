@@ -2,6 +2,9 @@
 import os
 import logging
 import asyncio
+import contextvars
+import time
+import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -42,6 +45,91 @@ DEFAULT_SYSTEM_INSTRUCTION = (
 
 TRANSIENT_ERRORS = {408, 429, 500, 502, 503, 504}
 
+_PLAYGROUND_ATTEMPTS = contextvars.ContextVar(
+    "playground_attempts",
+    default=None,
+)
+
+
+def _safe_error_category(error: Exception) -> str:
+    if isinstance(error, asyncio.TimeoutError):
+        return "timeout"
+    if isinstance(error, errors.APIError):
+        return "provider_error"
+    if isinstance(error, RuntimeError):
+        return "empty_response"
+    return "unexpected_error"
+
+
+def _record_playground_attempt(
+    model: str,
+    status: str,
+    started_at: float,
+    usage=None,
+    error: Exception | None = None,
+) -> None:
+    attempts = _PLAYGROUND_ATTEMPTS.get()
+
+    if attempts is None:
+        return
+
+    def token_value(field):
+        value = getattr(usage, field, None) if usage is not None else None
+        return value if isinstance(value, int) and value >= 0 else None
+
+    attempts.append({
+        "model_id": model,
+        "attempt_number": len(attempts) + 1,
+        "status": status,
+        "input_tokens": token_value("prompt_token_count"),
+        "output_tokens": token_value("candidates_token_count"),
+        "total_tokens": token_value("total_token_count"),
+        "duration_ms": max(0, round((time.perf_counter() - started_at) * 1000)),
+        "error_category": _safe_error_category(error) if error else None,
+    })
+
+
+async def _run_playground_attempt(
+    client,
+    model: str,
+    prompt: str,
+    system_instruction: str,
+    temperature: float,
+    max_output_tokens: int,
+) -> str:
+    attempts = _PLAYGROUND_ATTEMPTS.get()
+    previous_count = len(attempts) if attempts is not None else 0
+    started_at = time.perf_counter()
+
+    try:
+        answer = await generate_with_model(
+            client,
+            model,
+            prompt,
+            system_instruction,
+            temperature,
+            max_output_tokens,
+        )
+
+        if attempts is not None and len(attempts) == previous_count:
+            _record_playground_attempt(
+                model, "success", started_at
+            )
+
+        return answer
+
+    except Exception as error:
+        if attempts is not None and len(attempts) == previous_count:
+            status = (
+                "timeout"
+                if isinstance(error, asyncio.TimeoutError)
+                else "failed"
+            )
+            _record_playground_attempt(
+                model, status, started_at, error=error
+            )
+        raise
+
 
 async def generate_with_model(
     client,
@@ -52,25 +140,50 @@ async def generate_with_model(
     max_output_tokens: int = 2048,
 ) -> str:
 
-    response = await asyncio.wait_for(
-        client.aio.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=temperature,
-                max_output_tokens=max_output_tokens,
-            ),
-        ),
-        timeout=MODEL_TIMEOUT_SECONDS,
-    )
+    started_at = time.perf_counter()
 
-    if not response.text:
-        raise RuntimeError(
-            "The AI model returned an empty response."
+    try:
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                    max_output_tokens=max_output_tokens,
+                ),
+            ),
+            timeout=MODEL_TIMEOUT_SECONDS,
         )
 
-    return response.text
+        if not response.text:
+            raise RuntimeError(
+                "The AI model returned an empty response."
+            )
+
+        _record_playground_attempt(
+            model,
+            "success",
+            started_at,
+            usage=getattr(response, "usage_metadata", None),
+        )
+
+        return response.text
+
+    except Exception as error:
+        status = (
+            "timeout"
+            if isinstance(error, asyncio.TimeoutError)
+            else "failed"
+        )
+
+        _record_playground_attempt(
+            model,
+            status,
+            started_at,
+            error=error,
+        )
+        raise
 
 
 async def generate_ai_response(
@@ -178,7 +291,7 @@ async def generate_ai_response(
     ) from last_error
 
 
-async def generate_playground_response(
+async def _generate_playground_response(
     prompt: str,
     system_instruction: str | None = None,
     temperature: float = 0.2,
@@ -208,7 +321,7 @@ async def generate_playground_response(
     if model_id is not None:
         logger.info("Playground using explicitly selected model: %s", model_id)
 
-        answer = await generate_with_model(
+        answer = await _run_playground_attempt(
             client,
             model_id,
             prompt,
@@ -231,7 +344,7 @@ async def generate_playground_response(
         try:
             logger.info("Playground attempting Gemini model: %s", model)
 
-            answer = await generate_with_model(
+            answer = await _run_playground_attempt(
                 client,
                 model,
                 prompt,
@@ -285,3 +398,35 @@ async def generate_playground_response(
         "All configured Gemini models failed or timed out. "
         f"Last error: {last_error}"
     ) from last_error
+
+async def generate_playground_response(
+    prompt: str,
+    system_instruction: str | None = None,
+    temperature: float = 0.2,
+    max_output_tokens: int = 2048,
+    model_id: str | None = None,
+) -> dict:
+    generation_id = str(uuid.uuid4())
+    attempts = []
+    token = _PLAYGROUND_ATTEMPTS.set(attempts)
+
+    try:
+        result = await _generate_playground_response(
+            prompt=prompt,
+            system_instruction=system_instruction,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            model_id=model_id,
+        )
+
+        result["generation_id"] = generation_id
+        result["attempts"] = list(attempts)
+        return result
+
+    except Exception as error:
+        error.playground_generation_id = generation_id
+        error.playground_attempts = list(attempts)
+        raise
+
+    finally:
+        _PLAYGROUND_ATTEMPTS.reset(token)

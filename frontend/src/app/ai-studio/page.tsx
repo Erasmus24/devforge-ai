@@ -420,6 +420,13 @@ export default function AIStudioPage() {
             </Link>
 
             <Link
+              href="/ai-studio/analytics"
+              className="inline-flex items-center gap-2 rounded-lg border border-cyan-800 bg-cyan-950/30 px-4 py-2 text-xs font-bold text-cyan-300 transition hover:border-cyan-500 hover:bg-cyan-950/60"
+            >
+              Usage Analytics
+            </Link>
+
+            <Link
               href="/ai-studio/models"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 transition hover:border-cyan-600 hover:text-cyan-300"
             >

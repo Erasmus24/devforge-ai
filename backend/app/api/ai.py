@@ -10,6 +10,7 @@ from app.services.llm_service import (
 )
 from app.services.model_catalogue_service import get_selectable_model_ids
 from app.services.conversation_store import create_conversation
+from app.services.usage_analytics_store import record_model_attempt
 
 from app.services.test_execution_service import (
     execute_python_tests,
@@ -29,6 +30,38 @@ from app.agents.graph_service import run_coding_workflow
 router = APIRouter(prefix="/api/ai", tags=["AI"])
 
 logger = logging.getLogger(__name__)
+
+
+def _persist_playground_attempts(
+    generation_id,
+    attempts,
+    conversation_id=None,
+    strategy="automatic_fallback",
+):
+    if not generation_id or not attempts:
+        return
+
+    for attempt in attempts:
+        try:
+            record_model_attempt(
+                generation_id=generation_id,
+                conversation_id=conversation_id,
+                model_id=attempt["model_id"],
+                provider="Gemini",
+                strategy=strategy,
+                attempt_number=attempt["attempt_number"],
+                status=attempt["status"],
+                input_tokens=attempt.get("input_tokens"),
+                output_tokens=attempt.get("output_tokens"),
+                total_tokens=attempt.get("total_tokens"),
+                duration_ms=attempt.get("duration_ms"),
+                estimated_cost_usd=None,
+                error_category=attempt.get("error_category"),
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist an AI Playground model attempt."
+            )
 
 
 class ChatRequest(BaseModel):
@@ -146,12 +179,31 @@ async def playground(request: PlaygroundRequest):
                 "persistence failed."
             )
 
+        _persist_playground_attempts(
+            generation_id=result.get("generation_id"),
+            attempts=result.get("attempts", []),
+            conversation_id=conversation_id,
+            strategy=result.get("strategy", "automatic_fallback"),
+        )
+
         return PlaygroundResponse(
             **result,
             conversation_id=conversation_id,
         )
 
-    except ValueError:
+    except ValueError as error:
+        _persist_playground_attempts(
+            generation_id=getattr(
+                error, "playground_generation_id", None
+            ),
+            attempts=getattr(error, "playground_attempts", []),
+            strategy=(
+                "selected"
+                if request.model_id
+                else "automatic_fallback"
+            ),
+        )
+
         logger.exception("AI Playground configuration error")
 
         raise HTTPException(
@@ -159,7 +211,19 @@ async def playground(request: PlaygroundRequest):
             detail="AI service configuration is incomplete.",
         )
 
-    except Exception:
+    except Exception as error:
+        _persist_playground_attempts(
+            generation_id=getattr(
+                error, "playground_generation_id", None
+            ),
+            attempts=getattr(error, "playground_attempts", []),
+            strategy=(
+                "selected"
+                if request.model_id
+                else "automatic_fallback"
+            ),
+        )
+
         logger.exception("AI Playground generation failed")
 
         raise HTTPException(

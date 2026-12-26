@@ -227,6 +227,19 @@ def test_playground_persists_successful_generation(
             "model_id": PRIMARY_MODEL,
             "provider": "Gemini",
             "strategy": "selected",
+            "generation_id": "generation-api-test",
+            "attempts": [
+                {
+                    "model_id": PRIMARY_MODEL,
+                    "attempt_number": 1,
+                    "status": "success",
+                    "input_tokens": 120,
+                    "output_tokens": 80,
+                    "total_tokens": 200,
+                    "duration_ms": 1250.5,
+                    "error_category": None,
+                }
+            ],
         }
 
     def mock_create_conversation(**kwargs):
@@ -244,6 +257,17 @@ def test_playground_persists_successful_generation(
         ai_api,
         "create_conversation",
         mock_create_conversation,
+    )
+
+    persisted_attempts = []
+
+    def mock_record_model_attempt(**kwargs):
+        persisted_attempts.append(kwargs)
+
+    monkeypatch.setattr(
+        ai_api,
+        "record_model_attempt",
+        mock_record_model_attempt,
     )
 
     response = client.post(
@@ -275,6 +299,24 @@ def test_playground_persists_successful_generation(
         "max_output_tokens": 1500,
     }
 
+    assert persisted_attempts == [
+        {
+            "generation_id": "generation-api-test",
+            "conversation_id": "test-conversation-123",
+            "model_id": PRIMARY_MODEL,
+            "provider": "Gemini",
+            "strategy": "selected",
+            "attempt_number": 1,
+            "status": "success",
+            "input_tokens": 120,
+            "output_tokens": 80,
+            "total_tokens": 200,
+            "duration_ms": 1250.5,
+            "estimated_cost_usd": None,
+            "error_category": None,
+        }
+    ]
+
 
 def test_playground_keeps_answer_when_persistence_fails(
     client,
@@ -300,6 +342,17 @@ def test_playground_keeps_answer_when_persistence_fails(
         ai_api,
         "create_conversation",
         mock_create_conversation,
+    )
+
+    persisted_attempts = []
+
+    def mock_record_model_attempt(**kwargs):
+        persisted_attempts.append(kwargs)
+
+    monkeypatch.setattr(
+        ai_api,
+        "record_model_attempt",
+        mock_record_model_attempt,
     )
 
     response = client.post(
