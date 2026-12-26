@@ -74,6 +74,7 @@ def initialize_usage_database() -> None:
                 model_id TEXT NOT NULL,
                 provider TEXT NOT NULL,
                 strategy TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'playground',
                 attempt_number INTEGER NOT NULL,
                 status TEXT NOT NULL CHECK (
                     status IN ('success', 'failed', 'timeout')
@@ -96,6 +97,29 @@ def initialize_usage_database() -> None:
                     OR estimated_cost_usd >= 0
                 )
             )
+            """
+        )
+
+        columns = {
+            row[1]
+            for row in connection.execute(
+                "PRAGMA table_info(playground_model_attempts)"
+            ).fetchall()
+        }
+
+        if "source" not in columns:
+            connection.execute(
+                """
+                ALTER TABLE playground_model_attempts
+                ADD COLUMN source TEXT NOT NULL DEFAULT 'playground'
+                """
+            )
+
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS
+            idx_playground_attempts_source_created
+            ON playground_model_attempts(source, created_at)
             """
         )
 
@@ -147,11 +171,15 @@ def record_model_attempt(
     duration_ms: float | None = None,
     estimated_cost_usd: float | None = None,
     error_category: str | None = None,
+    source: str = "playground",
 ) -> dict[str, Any]:
     """Persist one individual model attempt."""
 
     if status not in {"success", "failed", "timeout"}:
         raise ValueError("Unsupported model attempt status.")
+
+    if source not in {"playground", "evaluation_lab"}:
+        raise ValueError("Unsupported model attempt source.")
 
     if attempt_number < 1:
         raise ValueError("Attempt number must be at least one.")
@@ -174,6 +202,7 @@ def record_model_attempt(
         "model_id": model_id,
         "provider": provider,
         "strategy": strategy,
+        "source": source,
         "attempt_number": attempt_number,
         "status": status,
         "input_tokens": input_tokens,
@@ -197,6 +226,7 @@ def record_model_attempt(
                 model_id,
                 provider,
                 strategy,
+                source,
                 attempt_number,
                 status,
                 input_tokens,
@@ -214,6 +244,7 @@ def record_model_attempt(
                 :model_id,
                 :provider,
                 :strategy,
+                :source,
                 :attempt_number,
                 :status,
                 :input_tokens,
@@ -258,7 +289,10 @@ def list_model_attempts(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -302,7 +336,10 @@ def list_all_model_attempts(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -331,7 +368,10 @@ def get_usage_summary(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -430,7 +470,10 @@ def get_usage_by_model(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -483,7 +526,10 @@ def get_daily_usage(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -532,7 +578,10 @@ def get_provider_performance(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -581,7 +630,10 @@ def get_model_reliability_trends(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -633,7 +685,10 @@ def get_fallback_trends(
         start_date=start_date,
         end_date=end_date,
     )
-    where_clause = f"WHERE {date_filter}" if date_filter else ""
+    where_clause = (
+        "WHERE source = 'playground'"
+        + (f" AND ({date_filter})" if date_filter else "")
+    )
     connection = get_database_connection()
 
     try:
@@ -700,7 +755,10 @@ def get_latency_percentiles(
         start_date=start_date,
         end_date=end_date,
     )
-    where_conditions = ["duration_ms IS NOT NULL"]
+    where_conditions = [
+        "source = 'playground'",
+        "duration_ms IS NOT NULL",
+    ]
     if date_filter:
         where_conditions.append(date_filter)
     where_clause = "WHERE " + " AND ".join(where_conditions)

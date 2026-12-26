@@ -37,6 +37,7 @@ def _persist_playground_attempts(
     attempts,
     conversation_id=None,
     strategy="automatic_fallback",
+    source="playground",
 ):
     if not generation_id or not attempts:
         return
@@ -57,6 +58,7 @@ def _persist_playground_attempts(
                 duration_ms=attempt.get("duration_ms"),
                 estimated_cost_usd=None,
                 error_category=attempt.get("error_category"),
+                source=source,
             )
         except Exception:
             logger.exception(

@@ -50,6 +50,7 @@ def test_record_model_attempt_persists_usage(
     assert attempt["total_tokens"] == 200
     assert attempt["duration_ms"] == 1250.5
     assert attempt["estimated_cost_usd"] is None
+    assert attempt["source"] == "playground"
 
     connection = sqlite3.connect(isolated_usage_database)
 
@@ -753,3 +754,186 @@ def test_latency_percentiles_use_individual_attempts(
     assert by_provider["gemini"]["p95_ms"] == 20000.0
     assert by_provider["openai"]["sample_count"] == 1
     assert by_provider["openai"]["p50_ms"] == 300.0
+
+
+def test_record_model_attempt_supports_evaluation_source(
+    isolated_usage_database,
+):
+    attempt = usage_analytics_store.record_model_attempt(
+        generation_id="evaluation-generation",
+        model_id="gemini-3.8-flash",
+        source="evaluation_lab",
+    )
+
+    assert attempt["source"] == "evaluation_lab"
+    assert usage_analytics_store.list_all_model_attempts() == []
+
+
+def test_record_model_attempt_rejects_unknown_source(
+    isolated_usage_database,
+):
+    with pytest.raises(ValueError, match="Unsupported model attempt source"):
+        usage_analytics_store.record_model_attempt(
+            generation_id="generation-invalid-source",
+            model_id="gemini-3.8-flash",
+            source="unknown",
+        )
+
+
+def test_playground_analytics_exclude_evaluation_attempts(
+    isolated_usage_database,
+):
+    usage_analytics_store.record_model_attempt(
+        generation_id="playground-generation",
+        model_id="gemini-3.8-flash",
+        status="success",
+        input_tokens=10,
+        output_tokens=20,
+        total_tokens=30,
+        duration_ms=1000,
+    )
+
+    usage_analytics_store.record_model_attempt(
+        generation_id="evaluation-generation",
+        model_id="gemini-evaluation-model",
+        attempt_number=1,
+        status="timeout",
+        duration_ms=20000,
+        source="evaluation_lab",
+    )
+
+    usage_analytics_store.record_model_attempt(
+        generation_id="evaluation-generation",
+        model_id="gemini-evaluation-fallback",
+        attempt_number=2,
+        status="success",
+        duration_ms=1500,
+        source="evaluation_lab",
+    )
+
+    paginated = usage_analytics_store.list_model_attempts()
+    all_attempts = usage_analytics_store.list_all_model_attempts()
+    summary = usage_analytics_store.get_usage_summary()
+    models = usage_analytics_store.get_usage_by_model()
+    daily = usage_analytics_store.get_daily_usage()
+    providers = usage_analytics_store.get_provider_performance()
+    reliability = usage_analytics_store.get_model_reliability_trends()
+    fallbacks = usage_analytics_store.get_fallback_trends()
+    latency = usage_analytics_store.get_latency_percentiles()
+
+    assert paginated["total"] == 1
+    assert len(paginated["attempts"]) == 1
+    assert len(all_attempts) == 1
+    assert all_attempts[0]["source"] == "playground"
+
+    assert summary["total_generations"] == 1
+    assert summary["total_attempts"] == 1
+    assert summary["total_tokens"] == 30
+
+    assert len(models) == 1
+    assert models[0]["model_id"] == "gemini-3.8-flash"
+
+    assert len(daily) == 1
+    assert daily[0]["total_attempts"] == 1
+
+    assert len(providers) == 1
+    assert providers[0]["total_attempts"] == 1
+
+    assert len(reliability) == 1
+    assert reliability[0]["model_id"] == "gemini-3.8-flash"
+
+    assert len(fallbacks) == 1
+    assert fallbacks[0]["total_generations"] == 1
+    assert fallbacks[0]["fallback_attempted_generations"] == 0
+
+    assert latency["overall"]["sample_count"] == 1
+    assert latency["overall"]["p50_ms"] == 1000
+
+
+def test_initialize_usage_database_migrates_legacy_attempts(
+    tmp_path,
+    monkeypatch,
+):
+    database_path = tmp_path / "legacy_usage_analytics.db"
+    connection = sqlite3.connect(database_path)
+
+    try:
+        connection.execute(
+            """
+            CREATE TABLE playground_model_attempts (
+                id TEXT PRIMARY KEY,
+                generation_id TEXT NOT NULL,
+                conversation_id TEXT,
+                model_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                total_tokens INTEGER,
+                duration_ms REAL,
+                estimated_cost_usd REAL,
+                error_category TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO playground_model_attempts (
+                id, generation_id, model_id, provider, strategy,
+                attempt_number, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "legacy-attempt",
+                "legacy-generation",
+                "gemini-3.8-flash",
+                "Gemini",
+                "selected",
+                1,
+                "success",
+                "2026-12-26T10:00:00+00:00",
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    def get_legacy_connection():
+        legacy_connection = sqlite3.connect(database_path)
+        legacy_connection.row_factory = sqlite3.Row
+        return legacy_connection
+
+    monkeypatch.setattr(
+        usage_analytics_store,
+        "get_database_connection",
+        get_legacy_connection,
+    )
+
+    usage_analytics_store.initialize_usage_database()
+
+    connection = get_legacy_connection()
+    try:
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(playground_model_attempts)"
+            ).fetchall()
+        }
+        row = connection.execute(
+            """
+            SELECT id, source
+            FROM playground_model_attempts
+            WHERE id = ?
+            """,
+            ("legacy-attempt",),
+        ).fetchone()
+    finally:
+        connection.close()
+
+    assert "source" in columns
+    assert row["id"] == "legacy-attempt"
+    assert row["source"] == "playground"

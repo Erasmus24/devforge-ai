@@ -303,6 +303,7 @@ def test_playground_persists_successful_generation(
         {
             "generation_id": "generation-api-test",
             "conversation_id": "test-conversation-123",
+            "source": "playground",
             "model_id": PRIMARY_MODEL,
             "provider": "Gemini",
             "strategy": "selected",
