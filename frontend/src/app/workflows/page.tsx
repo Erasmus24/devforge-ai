@@ -70,6 +70,8 @@ type NodeExecutionResult = {
   output: string;
   duration_seconds: number;
   error: string | null;
+  selected_branch?: "true" | "false" | null;
+  skip_reason?: string | null;
 };
 
 type WorkflowExecution = {
@@ -104,7 +106,7 @@ const initialNodes: WorkflowNode[] = [
       label: "Start",
       description: "Workflow entry point",
       category: "trigger",
-      icon: "▶",
+      icon: "START",
       color: "#22d3ee",
     },
   },
@@ -129,7 +131,7 @@ const initialNodes: WorkflowNode[] = [
       label: "Testing Agent",
       description: "Generate and validate tests",
       category: "testing",
-      icon: "◇",
+      icon: "TEST",
       color: "#a78bfa",
       prompt: "Analyse the supplied code and generate appropriate tests.",
     },
@@ -142,7 +144,7 @@ const initialNodes: WorkflowNode[] = [
       label: "Output",
       description: "Return workflow results",
       category: "output",
-      icon: "↗",
+      icon: "OUT",
       color: "#34d399",
     },
   },
@@ -177,14 +179,14 @@ const nodeLibrary = [
     type: "trigger",
     label: "Start",
     description: "Start a workflow",
-    icon: "▶",
+    icon: "START",
     color: "#22d3ee",
   },
   {
     type: "gemini",
     label: "Gemini AI",
     description: "Generate AI responses",
-    icon: "✧",
+    icon: "AI",
     color: "#60a5fa",
   },
   {
@@ -198,35 +200,35 @@ const nodeLibrary = [
     type: "debugging",
     label: "Debugging Agent",
     description: "Find and fix bugs",
-    icon: "⌕",
+    icon: "BUG",
     color: "#f59e0b",
   },
   {
     type: "testing",
     label: "Testing Agent",
     description: "Generate software tests",
-    icon: "◇",
+    icon: "TEST",
     color: "#a78bfa",
   },
   {
     type: "review",
     label: "Code Review",
     description: "Review code quality",
-    icon: "◎",
+    icon: "REVIEW",
     color: "#f472b6",
   },
   {
     type: "condition",
     label: "Condition",
     description: "Check for matching text",
-    icon: "◆",
+    icon: "IF",
     color: "#fbbf24",
   },
   {
     type: "output",
     label: "Output",
     description: "Return workflow results",
-    icon: "↗",
+    icon: "OUT",
     color: "#34d399",
   },
 ];
@@ -265,7 +267,7 @@ function WorkflowNodeCard({
 }: NodeProps<WorkflowNode>) {
   return (
     <div
-      className={`min-w-[190px] rounded-xl border bg-[#111722] shadow-xl transition ${
+      className={`relative min-w-[190px] rounded-xl border bg-[#111722] shadow-xl transition ${
         selected
           ? "border-cyan-400 shadow-cyan-500/20"
           : "border-white/10"
@@ -309,13 +311,36 @@ function WorkflowNodeCard({
         </p>
       </div>
 
-      {data.category !== "output" && (
+      {data.category === "condition" ? (
+        <>
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="true"
+            style={{ top: "38%" }}
+            className="!h-3 !w-3 !border-2 !border-[#080b12] !bg-emerald-400"
+          />
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="false"
+            style={{ top: "68%" }}
+            className="!h-3 !w-3 !border-2 !border-[#080b12] !bg-rose-400"
+          />
+          <span className="pointer-events-none absolute -right-11 top-[calc(38%-6px)] text-[9px] font-bold text-emerald-400">
+            TRUE
+          </span>
+          <span className="pointer-events-none absolute -right-11 top-[calc(68%-6px)] text-[9px] font-bold text-rose-400">
+            FALSE
+          </span>
+        </>
+      ) : data.category !== "output" ? (
         <Handle
           type="source"
           position={Position.Right}
           className="!h-3 !w-3 !border-2 !border-[#080b12] !bg-cyan-400"
         />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -744,7 +769,7 @@ function WorkflowEditor() {
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-[10px] text-slate-500 sm:inline">
-            {nodes.length} NODES · {edges.length} CONNECTIONS
+            {nodes.length} NODES | {edges.length} CONNECTIONS
           </span>
 
           <button
@@ -986,7 +1011,7 @@ function WorkflowEditor() {
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="text-center">
                 <div className="mb-3 text-4xl text-cyan-400/50">
-                  ◈
+                  []
                 </div>
                 <p className="text-sm font-medium text-slate-300">
                   Your canvas is empty
@@ -1108,7 +1133,7 @@ function WorkflowEditor() {
                     className="w-full rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
                   />
                   <p className="mt-2 text-[10px] leading-4 text-amber-400/80">
-                    This node currently acts as a text-matching validation gate. It does not yet provide true/false branching.
+                    Checks whether the incoming text contains the matching text (case-insensitive). Connect the TRUE output when it matches and the FALSE output otherwise.
                   </p>
                 </div>
               )}
@@ -1132,7 +1157,7 @@ function WorkflowEditor() {
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center text-center">
               <div className="mb-3 text-3xl text-slate-700">
-                ◆
+                o
               </div>
               <p className="text-xs font-medium text-slate-400">
                 No node selected
@@ -1200,7 +1225,7 @@ function WorkflowEditor() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-200">
-                    {result.node_type.toUpperCase()} · {result.node_id}
+                    {result.node_type.toUpperCase()} - {result.node_id}
                   </span>
                   <span
                     className={`text-[10px] font-semibold ${
@@ -1216,6 +1241,21 @@ function WorkflowEditor() {
                 <p className="mt-1 text-[10px] text-slate-500">
                   Duration: {result.duration_seconds}s
                 </p>
+                {result.selected_branch && (
+                  <p className={`mt-2 text-[10px] font-semibold ${
+                    result.selected_branch === "true"
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }`}>
+                    Selected branch: {result.selected_branch.toUpperCase()}
+                  </p>
+                )}
+
+                {result.skip_reason && (
+                  <p className="mt-2 text-[10px] text-amber-400">
+                    Skipped: {result.skip_reason}
+                  </p>
+                )}
 
                 {result.error && (
                   <p className="mt-2 whitespace-pre-wrap text-[10px] text-red-300">
@@ -1288,7 +1328,7 @@ function WorkflowEditor() {
           </span>
         </div>
 
-        <span>DEVFORGE AI · WORKFLOW ENGINE</span>
+        <span>DEVFORGE AI - WORKFLOW ENGINE</span>
       </footer>
     </main>
   );

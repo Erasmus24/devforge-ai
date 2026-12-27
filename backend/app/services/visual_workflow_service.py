@@ -149,6 +149,7 @@ def validate_workflow(
     adjacency: dict[str, list[str]] = defaultdict(list)
     incoming_counts = {node_id: 0 for node_id in node_ids}
     edge_pairs: set[tuple[str, str]] = set()
+    condition_handle_modes: dict[str, set[str]] = defaultdict(set)
 
     for edge in edges:
         if not isinstance(edge, dict):
@@ -168,6 +169,23 @@ def validate_workflow(
             raise WorkflowValidationError(
                 "An edge references a node that does not exist."
             )
+
+        source_handle = edge.get("sourceHandle")
+
+        if source_handle is not None:
+            if categories[source] != "condition":
+                raise WorkflowValidationError(
+                    "Only Condition nodes may use named output handles."
+                )
+
+            if source_handle not in ("true", "false"):
+                raise WorkflowValidationError(
+                    f"Condition node {source} has an invalid output handle."
+                )
+
+        if categories[source] == "condition":
+            mode = "named" if source_handle is not None else "unnamed"
+            condition_handle_modes[source].add(mode)
 
         if source == target:
             raise WorkflowValidationError(
@@ -194,6 +212,12 @@ def validate_workflow(
         edge_pairs.add(pair)
         adjacency[source].append(target)
         incoming_counts[target] += 1
+
+    for condition_id, modes in condition_handle_modes.items():
+        if len(modes) > 1:
+            raise WorkflowValidationError(
+                f"Condition node {condition_id} cannot mix named and unnamed output handles."
+            )
 
     if not adjacency[trigger_id]:
         raise WorkflowValidationError(
@@ -406,20 +430,29 @@ async def execute_visual_workflow(
         for node in nodes
     }
 
-    incoming_edges: dict[str, list[str]] = defaultdict(list)
+    incoming_edges: dict[str, list[tuple[int, dict[str, Any]]]] = (
+        defaultdict(list)
+    )
+    outgoing_edges: dict[str, list[tuple[int, dict[str, Any]]]] = (
+        defaultdict(list)
+    )
 
-    for edge in edges:
+    for edge_index, edge in enumerate(edges):
         incoming_edges[edge["target"]].append(
-            edge["source"]
+            (edge_index, edge)
         )
+        outgoing_edges[edge["source"]].append(
+            (edge_index, edge)
+        )
+
+    # An edge becomes active only after its source node executes
+    # successfully and, for conditions, its branch is selected.
+    active_edges: set[int] = set()
 
     outputs: dict[str, str] = {}
     node_results: list[dict[str, Any]] = []
 
-    # Use UTC wall-clock timestamps for persistent records.
     started_at = datetime.now(timezone.utc).isoformat()
-
-    # Use a monotonic clock for reliable elapsed-time measurement.
     execution_started = time.perf_counter()
 
     run_status = "completed"
@@ -430,26 +463,75 @@ async def execute_visual_workflow(
         node = node_lookup[node_id]
         category = node["data"]["category"]
 
-        parent_ids = incoming_edges[node_id]
+        parent_edges = incoming_edges[node_id]
 
         if category == "trigger":
             node_input = input_text
         else:
+            active_parent_edges = [
+                (edge_index, edge)
+                for edge_index, edge in parent_edges
+                if edge_index in active_edges
+            ]
+
+            if not active_parent_edges:
+                node_results.append({
+                    "node_id": node_id,
+                    "node_type": category,
+                    "status": "skipped",
+                    "output": "",
+                    "duration_seconds": 0.0,
+                    "error": None,
+                    "skip_reason": (
+                        "No incoming connection was activated."
+                    ),
+                })
+                continue
+
             parent_outputs = [
-                outputs[parent_id]
-                for parent_id in parent_ids
-                if parent_id in outputs
+                outputs[edge["source"]]
+                for _, edge in active_parent_edges
+                if edge["source"] in outputs
             ]
 
             node_input = "\n\n".join(parent_outputs)
 
         node_started_at = time.perf_counter()
+        selected_branch = None
 
         try:
-            node_output = await execute_node(
-                node=node,
-                incoming_text=node_input,
+            node_outgoing_edges = outgoing_edges[node_id]
+
+            has_named_condition_handles = (
+                category == "condition"
+                and any(
+                    edge.get("sourceHandle") is not None
+                    for _, edge in node_outgoing_edges
+                )
             )
+
+            if has_named_condition_handles:
+                if len(node_input) > MAX_NODE_INPUT_LENGTH:
+                    raise WorkflowValidationError(
+                        "Node input exceeds the maximum allowed length."
+                    )
+
+                condition_value = node["data"]["condition_value"]
+                selected_branch = (
+                    "true"
+                    if condition_value.lower() in node_input.lower()
+                    else "false"
+                )
+
+                # A condition evaluates the input and passes it through.
+                node_output = node_input
+            else:
+                # Preserve existing behavior for ordinary nodes and
+                # legacy conditions without named output handles.
+                node_output = await execute_node(
+                    node=node,
+                    incoming_text=node_input,
+                )
 
             outputs[node_id] = node_output
 
@@ -463,10 +545,20 @@ async def execute_visual_workflow(
                     4,
                 ),
                 "error": None,
+                "selected_branch": selected_branch,
             })
 
             if category == "output":
                 final_output = node_output
+
+            # Activate only the selected named branch. All outgoing
+            # edges remain active for ordinary and legacy nodes.
+            for edge_index, edge in node_outgoing_edges:
+                if has_named_condition_handles:
+                    if edge.get("sourceHandle") != selected_branch:
+                        continue
+
+                active_edges.add(edge_index)
 
         except Exception as error:
             logger.exception(
@@ -498,7 +590,6 @@ async def execute_visual_workflow(
         4,
     )
 
-    # Capture completion even when a node failed.
     completed_at = datetime.now(timezone.utc).isoformat()
 
     try:

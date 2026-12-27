@@ -55,6 +55,8 @@ class WorkflowNodeExecutionResult(BaseModel):
     output: str = ""
     duration_seconds: float = 0.0
     error: str | None = None
+    selected_branch: str | None = None
+    skip_reason: str | None = None
 
 
 class WorkflowExecuteResponse(BaseModel):

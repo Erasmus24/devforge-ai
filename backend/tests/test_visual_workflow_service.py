@@ -8,6 +8,7 @@ from app.services.visual_workflow_service import (
     validate_workflow,
     get_execution_order,
     execute_node,
+    execute_visual_workflow,
 )
 
 
@@ -298,3 +299,149 @@ async def test_review_node_calls_review_agent():
 
         assert result == "Review completed"
         mock_agent.assert_awaited_once()
+
+
+def make_branching_workflow():
+    nodes = [
+        {"id": "start-1", "type": "workflow", "data": {"category": "trigger"}},
+        {
+            "id": "condition-1",
+            "type": "workflow",
+            "data": {
+                "category": "condition",
+                "condition_value": "approved",
+            },
+        },
+        {"id": "true-1", "type": "workflow", "data": {"category": "coding"}},
+        {"id": "false-1", "type": "workflow", "data": {"category": "debugging"}},
+        {"id": "output-1", "type": "workflow", "data": {"category": "output"}},
+    ]
+
+    edges = [
+        {"id": "e1", "source": "start-1", "target": "condition-1"},
+        {
+            "id": "e2",
+            "source": "condition-1",
+            "sourceHandle": "true",
+            "target": "true-1",
+        },
+        {
+            "id": "e3",
+            "source": "condition-1",
+            "sourceHandle": "false",
+            "target": "false-1",
+        },
+        {"id": "e4", "source": "true-1", "target": "output-1"},
+        {"id": "e5", "source": "false-1", "target": "output-1"},
+    ]
+
+    return nodes, edges
+
+
+def test_condition_accepts_true_and_false_source_handles():
+    nodes, edges = make_branching_workflow()
+
+    validate_workflow(nodes, edges)
+
+
+def test_condition_rejects_unknown_source_handle():
+    nodes, edges = make_branching_workflow()
+    edges[1]["sourceHandle"] = "maybe"
+
+    with pytest.raises(WorkflowValidationError):
+        validate_workflow(nodes, edges)
+
+
+def test_non_condition_node_rejects_named_source_handle():
+    nodes, edges = make_branching_workflow()
+    edges[0]["sourceHandle"] = "true"
+
+    with pytest.raises(WorkflowValidationError):
+        validate_workflow(nodes, edges)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("input_text", "expected_branch", "skipped_node"),
+    [
+        ("The request is approved.", "true", "false-1"),
+        ("The request was rejected.", "false", "true-1"),
+    ],
+)
+async def test_visual_workflow_executes_only_selected_condition_branch(
+    input_text,
+    expected_branch,
+    skipped_node,
+):
+    nodes, edges = make_branching_workflow()
+    workflow = {
+        "workflow_id": "workflow-1",
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+    async def fake_execute_node(node, incoming_text):
+        return f"{node['id']} processed: {incoming_text}"
+
+    with patch(
+        "app.services.visual_workflow_service.get_visual_workflow",
+        return_value=workflow,
+    ), patch(
+        "app.services.visual_workflow_service.save_visual_workflow_run",
+        return_value="run-1",
+    ), patch(
+        "app.services.visual_workflow_service.execute_node",
+        new_callable=AsyncMock,
+        side_effect=fake_execute_node,
+    ) as mock_execute:
+        result = await execute_visual_workflow(
+            workflow_id="workflow-1",
+            input_text=input_text,
+        )
+
+    executed_node_ids = [
+        call.kwargs["node"]["id"]
+        for call in mock_execute.await_args_list
+    ]
+
+    assert result["status"] == "completed"
+    assert expected_branch == (
+        "true" if "approved" in input_text.lower() else "false"
+    )
+    selected_node = "true-1" if expected_branch == "true" else "false-1"
+    assert selected_node in executed_node_ids
+    assert skipped_node not in executed_node_ids
+    assert "output-1" in executed_node_ids
+
+    condition_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "condition-1"
+    )
+    assert condition_result["selected_branch"] == expected_branch
+
+    skipped_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == skipped_node
+    )
+    assert skipped_result["status"] == "skipped"
+
+    output_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "output-1"
+    )
+    assert output_result["status"] == "completed"
+
+def test_validate_workflow_rejects_mixed_condition_output_handles():
+    nodes, edges = make_branching_workflow()
+
+    edges.append({
+        "id": "e6",
+        "source": "condition-1",
+        "target": "output-1",
+    })
+
+    with pytest.raises(
+        WorkflowValidationError,
+        match="cannot mix named and unnamed output handles",
+    ):
+        validate_workflow(nodes, edges)
