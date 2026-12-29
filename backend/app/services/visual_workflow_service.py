@@ -1,3 +1,4 @@
+import json
 
 import logging
 import time
@@ -398,9 +399,13 @@ async def execute_node(
     return result
 
 
+_UNSET = object()
+
+
 async def execute_visual_workflow(
     workflow_id: str,
-    input_text: str,
+    input_text: str | None = None,
+    input_data: Any = _UNSET,
 ) -> dict[str, Any]:
     workflow = get_visual_workflow(workflow_id)
 
@@ -409,15 +414,43 @@ async def execute_visual_workflow(
             "Workflow was not found."
         )
 
-    if not isinstance(input_text, str) or not input_text.strip():
+    has_text_input = input_text is not None
+    has_structured_input = input_data is not _UNSET
+
+    if not has_text_input and not has_structured_input:
         raise WorkflowValidationError(
-            "Workflow input cannot be empty."
+            "Either text input or structured data must be provided."
         )
 
-    if len(input_text) > MAX_NODE_INPUT_LENGTH:
-        raise WorkflowValidationError(
-            "Workflow input exceeds the maximum allowed length."
-        )
+    if has_text_input:
+        if not isinstance(input_text, str) or not input_text.strip():
+            raise WorkflowValidationError(
+                "Workflow input cannot be empty."
+            )
+
+        if len(input_text) > MAX_NODE_INPUT_LENGTH:
+            raise WorkflowValidationError(
+                "Workflow input exceeds the maximum allowed length."
+            )
+
+    serialized_input_data = None
+
+    if has_structured_input:
+        try:
+            serialized_input_data = json.dumps(
+                input_data,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError, RecursionError) as error:
+            raise WorkflowValidationError(
+                "Workflow structured input must contain valid JSON data."
+            ) from error
+
+        if len(serialized_input_data) > MAX_NODE_INPUT_LENGTH:
+            raise WorkflowValidationError(
+                "Workflow structured input exceeds the maximum allowed length."
+            )
 
     nodes = workflow["nodes"]
     edges = workflow["edges"]
@@ -445,11 +478,10 @@ async def execute_visual_workflow(
             (edge_index, edge)
         )
 
-    # An edge becomes active only after its source node executes
-    # successfully and, for conditions, its branch is selected.
     active_edges: set[int] = set()
 
     outputs: dict[str, str] = {}
+    structured_outputs: dict[str, Any] = {}
     node_results: list[dict[str, Any]] = []
 
     started_at = datetime.now(timezone.utc).isoformat()
@@ -457,16 +489,27 @@ async def execute_visual_workflow(
 
     run_status = "completed"
     final_output = ""
+    final_output_data = None
+    has_final_output_data = False
     execution_error = None
 
     for node_id in execution_order:
         node = node_lookup[node_id]
         category = node["data"]["category"]
-
         parent_edges = incoming_edges[node_id]
 
+        node_input_data = None
+        has_node_input_data = False
+
         if category == "trigger":
-            node_input = input_text
+            if has_text_input:
+                node_input = input_text
+            else:
+                node_input = serialized_input_data
+
+            if has_structured_input:
+                node_input_data = input_data
+                has_node_input_data = True
         else:
             active_parent_edges = [
                 (edge_index, edge)
@@ -480,6 +523,8 @@ async def execute_visual_workflow(
                     "node_type": category,
                     "status": "skipped",
                     "output": "",
+                    "output_data": None,
+                    "has_output_data": False,
                     "duration_seconds": 0.0,
                     "error": None,
                     "skip_reason": (
@@ -495,6 +540,24 @@ async def execute_visual_workflow(
             ]
 
             node_input = "\n\n".join(parent_outputs)
+
+            structured_parent_values = {
+                edge["source"]: structured_outputs[edge["source"]]
+                for _, edge in active_parent_edges
+                if edge["source"] in structured_outputs
+            }
+
+            if (
+                len(active_parent_edges) == 1
+                and len(structured_parent_values) == 1
+            ):
+                node_input_data = next(
+                    iter(structured_parent_values.values())
+                )
+                has_node_input_data = True
+            elif structured_parent_values:
+                node_input_data = structured_parent_values
+                has_node_input_data = True
 
         node_started_at = time.perf_counter()
         selected_branch = None
@@ -523,23 +586,63 @@ async def execute_visual_workflow(
                     else "false"
                 )
 
-                # A condition evaluates the input and passes it through.
                 node_output = node_input
+
             else:
-                # Preserve existing behavior for ordinary nodes and
-                # legacy conditions without named output handles.
+                incoming_text = node_input
+
+                if (
+                    category in {
+                        "gemini",
+                        "coding",
+                        "debugging",
+                        "testing",
+                        "review",
+                    }
+                    and has_node_input_data
+                ):
+                    if has_text_input and category != "trigger":
+                        ai_input = {
+                            "input": node_input,
+                            "data": node_input_data,
+                        }
+                    else:
+                        ai_input = node_input_data
+
+                    incoming_text = json.dumps(
+                        ai_input,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+
+                    if len(incoming_text) > MAX_NODE_INPUT_LENGTH:
+                        raise WorkflowValidationError(
+                            "Serialized AI node input exceeds the maximum allowed length."
+                        )
+
                 node_output = await execute_node(
                     node=node,
-                    incoming_text=node_input,
+                    incoming_text=incoming_text,
                 )
 
             outputs[node_id] = node_output
+
+            if (
+                category in {"trigger", "condition", "output"}
+                and has_node_input_data
+            ):
+                structured_outputs[node_id] = node_input_data
+            else:
+                has_node_input_data = False
+                node_input_data = None
 
             node_results.append({
                 "node_id": node_id,
                 "node_type": category,
                 "status": "completed",
                 "output": node_output,
+                "output_data": node_input_data,
+                "has_output_data": has_node_input_data,
                 "duration_seconds": round(
                     time.perf_counter() - node_started_at,
                     4,
@@ -550,9 +653,9 @@ async def execute_visual_workflow(
 
             if category == "output":
                 final_output = node_output
+                final_output_data = node_input_data
+                has_final_output_data = has_node_input_data
 
-            # Activate only the selected named branch. All outgoing
-            # edges remain active for ordinary and legacy nodes.
             for edge_index, edge in node_outgoing_edges:
                 if has_named_condition_handles:
                     if edge.get("sourceHandle") != selected_branch:
@@ -576,6 +679,8 @@ async def execute_visual_workflow(
                 "node_type": category,
                 "status": "failed",
                 "output": "",
+                "output_data": None,
+                "has_output_data": False,
                 "duration_seconds": round(
                     time.perf_counter() - node_started_at,
                     4,
@@ -596,13 +701,17 @@ async def execute_visual_workflow(
         execution_id = save_visual_workflow_run(
             workflow_id=workflow_id,
             status=run_status,
-            input_text=input_text,
+            input_text=input_text if has_text_input else "",
             output_text=final_output,
             node_results=node_results,
             error=execution_error,
             duration_seconds=duration,
             started_at=started_at,
             completed_at=completed_at,
+            input_data=input_data if has_structured_input else None,
+            has_input_data=has_structured_input,
+            output_data=final_output_data,
+            has_output_data=has_final_output_data,
         )
     except Exception:
         logger.exception(
@@ -615,6 +724,8 @@ async def execute_visual_workflow(
         "workflow_id": workflow_id,
         "status": run_status,
         "output": final_output,
+        "output_data": final_output_data,
+        "has_output_data": has_final_output_data,
         "node_results": node_results,
         "error": execution_error,
         "duration_seconds": duration,

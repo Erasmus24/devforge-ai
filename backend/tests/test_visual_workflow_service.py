@@ -445,3 +445,109 @@ def test_validate_workflow_rejects_mixed_condition_output_handles():
         match="cannot mix named and unnamed output handles",
     ):
         validate_workflow(nodes, edges)
+
+@pytest.mark.asyncio
+async def test_visual_workflow_preserves_structured_data_from_trigger_to_output():
+    nodes = [
+        {
+            "id": "start-1",
+            "type": "workflow",
+            "data": {"category": "trigger"},
+        },
+        {
+            "id": "output-1",
+            "type": "workflow",
+            "data": {"category": "output"},
+        },
+    ]
+    edges = [
+        {"id": "e1", "source": "start-1", "target": "output-1"},
+    ]
+    workflow = {
+        "workflow_id": "workflow-1",
+        "nodes": nodes,
+        "edges": edges,
+    }
+    structured_data = {
+        "customer": {"id": 42, "name": "Ada"},
+        "active": True,
+        "tags": ["priority", "new"],
+    }
+
+    with patch(
+        "app.services.visual_workflow_service.get_visual_workflow",
+        return_value=workflow,
+    ), patch(
+        "app.services.visual_workflow_service.save_visual_workflow_run",
+        return_value="run-1",
+    ):
+        result = await execute_visual_workflow(
+            workflow_id="workflow-1",
+            input_text=None,
+            input_data=structured_data,
+        )
+
+    trigger_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "start-1"
+    )
+    output_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "output-1"
+    )
+
+    assert result["status"] == "completed"
+    assert trigger_result["output_data"] == structured_data
+    assert output_result["output_data"] == structured_data
+    assert result["output_data"] == structured_data
+
+@pytest.mark.asyncio
+async def test_visual_workflow_preserves_explicit_null_structured_data():
+    nodes = [
+        {
+            "id": "start-1",
+            "type": "workflow",
+            "data": {"category": "trigger"},
+        },
+        {
+            "id": "output-1",
+            "type": "workflow",
+            "data": {"category": "output"},
+        },
+    ]
+    edges = [
+        {"id": "e1", "source": "start-1", "target": "output-1"},
+    ]
+    workflow = {
+        "workflow_id": "workflow-1",
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+    with patch(
+        "app.services.visual_workflow_service.get_visual_workflow",
+        return_value=workflow,
+    ), patch(
+        "app.services.visual_workflow_service.save_visual_workflow_run",
+        return_value="run-1",
+    ):
+        result = await execute_visual_workflow(
+            workflow_id="workflow-1",
+            input_data=None,
+        )
+
+    trigger_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "start-1"
+    )
+    output_result = next(
+        item for item in result["node_results"]
+        if item["node_id"] == "output-1"
+    )
+
+    assert trigger_result["output_data"] is None
+    assert trigger_result["has_output_data"] is True
+    assert output_result["output_data"] is None
+    assert output_result["has_output_data"] is True
+    assert result["output_data"] is None
+    assert result["has_output_data"] is True

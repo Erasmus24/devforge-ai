@@ -1,10 +1,11 @@
-
+﻿
 "use client";
 
 import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type DragEvent,
 } from "react";
@@ -62,12 +63,44 @@ type WorkflowDetail = {
   created_at: string;
   updated_at: string;
 };
+type WorkflowGenerationProposal = {
+  name: string;
+  nodes: WorkflowNode[];
+  edges: Edge[];
+};
+
+function getWorkflowContentSnapshot(
+  name: string,
+  nodes: WorkflowNode[],
+  edges: Edge[]
+): string {
+  return JSON.stringify({
+    name,
+    nodes: nodes.map(({ id, type, position, data }) => ({
+      id,
+      type,
+      position,
+      data,
+    })),
+    edges: edges.map(
+      ({ id, source, target, sourceHandle, targetHandle }) => ({
+        id,
+        source,
+        target,
+        sourceHandle,
+        targetHandle,
+      })
+    ),
+  });
+}
 
 type NodeExecutionResult = {
   node_id: string;
   node_type: string;
   status: string;
   output: string;
+  output_data?: unknown;
+  has_output_data?: boolean;
   duration_seconds: number;
   error: string | null;
   selected_branch?: "true" | "false" | null;
@@ -79,6 +112,8 @@ type WorkflowExecution = {
   workflow_id: string;
   status: string;
   output: string;
+  output_data?: unknown;
+  has_output_data?: boolean;
   node_results: NodeExecutionResult[];
   error: string | null;
   duration_seconds: number;
@@ -90,6 +125,10 @@ type WorkflowRun = {
   status: string;
   input: string;
   output: string;
+  input_data?: unknown;
+  has_input_data?: boolean;
+  output_data?: unknown;
+  has_output_data?: boolean;
   node_results: NodeExecutionResult[];
   error: string | null;
   duration_seconds: number;
@@ -374,8 +413,12 @@ function WorkflowEditor() {
   const [workflowInput, setWorkflowInput] =
     useState("Build a simple Python calculator with addition and subtraction.");
 
+  const [workflowDataInput, setWorkflowDataInput] =
+    useState("");
+
   const [execution, setExecution] =
     useState<WorkflowExecution | null>(null);
+  const executionResultsRef = useRef<HTMLElement | null>(null);
 
   const [runHistory, setRunHistory] =
     useState<WorkflowRun[]>([]);
@@ -388,6 +431,24 @@ function WorkflowEditor() {
   const [isRunning, setIsRunning] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] =
     useState(false);
+
+
+  const [generationDescription, setGenerationDescription] =
+    useState("");
+
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const [generationError, setGenerationError] = useState("");
+
+  const canvasBaselineRef = useRef(
+    getWorkflowContentSnapshot(
+      "My AI Workflow",
+      initialNodes,
+      initialEdges
+    )
+  );const [isInputExpanded, setIsInputExpanded] = useState(false);
+  const [isNodeLibraryOpen, setIsNodeLibraryOpen] = useState(false);
+  const [isConfigurationOpen, setIsConfigurationOpen] = useState(false);
 
   const { screenToFlowPosition, fitView } = useReactFlow();
 
@@ -567,6 +628,12 @@ function WorkflowEditor() {
       setWorkflowName(saved.name);
       setSelectedSavedWorkflow(saved.workflow_id);
 
+      canvasBaselineRef.current = getWorkflowContentSnapshot(
+        saved.name,
+        saved.nodes,
+        saved.edges
+      );
+
       await refreshWorkflows();
 
       notify("Workflow saved successfully to DevForge AI.");
@@ -598,6 +665,12 @@ function WorkflowEditor() {
       setWorkflowName(saved.name);
       setNodes(saved.nodes);
       setEdges(saved.edges);
+
+      canvasBaselineRef.current = getWorkflowContentSnapshot(
+        saved.name,
+        saved.nodes,
+        saved.edges
+      );
       setSelectedNode(null);
       setExecution(null);
       setRunHistory([]);
@@ -624,9 +697,36 @@ function WorkflowEditor() {
       return;
     }
 
-    if (!workflowInput.trim()) {
-      notify("Enter some workflow input first.");
+    const hasTextInput = workflowInput.trim().length > 0;
+    const hasStructuredInput = workflowDataInput.trim().length > 0;
+
+    if (!hasTextInput && !hasStructuredInput) {
+      notify("Enter text input or structured JSON data first.");
       return;
+    }
+
+    let structuredData: unknown;
+
+    if (hasStructuredInput) {
+      try {
+        structuredData = JSON.parse(workflowDataInput);
+      } catch {
+        notify("Structured input must contain valid JSON.");
+        return;
+      }
+    }
+
+    const requestBody: {
+      input?: string;
+      data?: unknown;
+    } = {};
+
+    if (hasTextInput) {
+      requestBody.input = workflowInput;
+    }
+
+    if (hasStructuredInput) {
+      requestBody.data = structuredData;
     }
 
     setIsRunning(true);
@@ -637,13 +737,18 @@ function WorkflowEditor() {
         `/api/ai/workflows/${workflowId}/execute`,
         {
           method: "POST",
-          body: JSON.stringify({
-            input: workflowInput,
-          }),
+          body: JSON.stringify(requestBody),
         }
       );
 
       setExecution(result);
+
+      window.setTimeout(() => {
+        executionResultsRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 150);
 
       if (result.status === "completed") {
         notify("Workflow execution completed successfully.");
@@ -697,6 +802,8 @@ function WorkflowEditor() {
       workflow_id: run.workflow_id,
       status: run.status,
       output: run.output,
+      output_data: run.output_data,
+      has_output_data: run.has_output_data,
       node_results: run.node_results,
       error: run.error,
       duration_seconds: run.duration_seconds,
@@ -723,6 +830,70 @@ function WorkflowEditor() {
     setSelectedNode(null);
   }
 
+  async function generateWorkflow() {
+    const description = generationDescription.trim();
+
+    if (description.length < 10) {
+      setGenerationError(
+        "Please describe the workflow in at least 10 characters."
+      );
+      return;
+    }
+
+    const currentSnapshot = getWorkflowContentSnapshot(
+      workflowName,
+      nodes,
+      edges
+    );
+
+    if (
+      currentSnapshot !== canvasBaselineRef.current &&
+      !window.confirm(
+        "Generating a new workflow will replace your current canvas, including unsaved changes. Continue?"
+      )
+    ) {
+      return;
+    }
+
+    setIsGenerating(true);
+    setGenerationError("");
+
+    try {
+      const proposal = await apiRequest<WorkflowGenerationProposal>(
+        "/api/ai/workflows/generate",
+        {
+          method: "POST",
+          body: JSON.stringify({ description }),
+        }
+      );
+
+      setNodes(proposal.nodes);
+      setEdges(proposal.edges);
+      setWorkflowName(proposal.name);
+      setWorkflowId(null);
+      setSelectedSavedWorkflow("");
+      setSelectedNode(null);
+      setExecution(null);
+      setRunHistory([]);
+
+      notify(
+        "AI workflow generated. Review the canvas and save when ready."
+      );
+
+      window.setTimeout(() => {
+        fitView({ padding: 0.2 });
+      }, 100);
+    } catch (error) {
+      setGenerationError(
+        error instanceof Error
+          ? error.message
+          : "Workflow generation failed. Please try again."
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
   function clearWorkflow() {
     setNodes([]);
     setEdges([]);
@@ -731,13 +902,19 @@ function WorkflowEditor() {
     setExecution(null);
     setRunHistory([]);
     setWorkflowName("My AI Workflow");
+
+    canvasBaselineRef.current = getWorkflowContentSnapshot(
+      "My AI Workflow",
+      [],
+      []
+    );
     notify("Canvas cleared. Save it as a new workflow when ready.");
   }
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-[#080b12] text-slate-100">
+    <main className="flex min-h-screen flex-col bg-[#080b12] text-slate-100">
       {/* TOP TOOLBAR */}
-      <header className="z-10 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0b0f18] px-4 py-3 md:px-6">
+      <header className="z-10 flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-[#0b0f18] px-5 py-4 md:px-8">
         <div className="flex items-center gap-3">
           <a
             href="/"
@@ -817,7 +994,7 @@ function WorkflowEditor() {
       )}
 
       {/* SAVED WORKFLOWS */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-white/10 bg-[#0b0f18] px-4 py-3 md:px-6">
+      <div className="flex flex-wrap items-center gap-4 border-b border-white/10 bg-[#0b0f18] px-5 py-4 md:px-8">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
           Saved workflows
         </span>
@@ -863,40 +1040,127 @@ function WorkflowEditor() {
       </div>
 
       {/* EXECUTION INPUT */}
-      <div className="flex flex-wrap items-end gap-3 border-b border-white/10 bg-[#0b0f18] px-4 py-3 md:px-6">
-        <div className="min-w-[240px] flex-1">
-          <label
-            htmlFor="workflow-input"
-            className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
-          >
-            Workflow input
-          </label>
+      <section className="shrink-0 border-b border-white/10 bg-[#0b0f18] px-5 py-3 md:px-8">
+        <button
+          type="button"
+          onClick={() => setIsInputExpanded(!isInputExpanded)}
+          aria-expanded={isInputExpanded}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            Workflow input &amp; structured JSON
+          </span>
+          <span className="text-xs text-cyan-300">
+            {isInputExpanded ? "Hide inputs" : "Show inputs"}
+          </span>
+        </button>
+
+        {isInputExpanded && (
+          <div className="mt-4 flex flex-wrap items-end gap-5">
+            <div className="min-w-[280px] flex-1">
+              <label
+                htmlFor="workflow-input"
+                className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+              >
+                Workflow input
+              </label>
+              <textarea
+                id="workflow-input"
+                rows={3}
+                value={workflowInput}
+                onChange={(event) => setWorkflowInput(event.target.value)}
+                placeholder="Describe what you want the workflow to do..."
+                className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs leading-5 text-slate-300 outline-none focus:border-cyan-400/40"
+              />
+            </div>
+
+            <div className="min-w-[280px] flex-1">
+              <label
+                htmlFor="workflow-data-input"
+                className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+              >
+                Structured JSON data (optional)
+              </label>
+              <textarea
+                id="workflow-data-input"
+                rows={4}
+                value={workflowDataInput}
+                onChange={(event) => setWorkflowDataInput(event.target.value)}
+                placeholder={'Example: {"customer": {"name": "Alex"}, "orders": [1, 2, 3]}'}
+                spellCheck={false}
+                className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 font-mono text-xs leading-5 text-cyan-200 outline-none focus:border-cyan-400/40"
+              />
+              <p className="mt-1 text-[10px] text-slate-500">
+                Provide an object, array, string, number, boolean or null.
+              </p>
+            </div>
+
+            <div className="pb-1 text-[10px] text-slate-500">
+              Backend: <span className="text-emerald-400">{API_URL}</span>
+            </div>
+          </div>
+        )}
+      </section>
+      {/* AI WORKFLOW GENERATOR */}
+      <section className="shrink-0 border-b border-cyan-400/15 bg-[#0d1420] px-5 py-5 md:px-8">
+        <div className="mx-auto max-w-5xl">
+          <div className="mb-3">
+            <h2 className="text-sm font-semibold text-cyan-300">
+              Generate workflow with AI
+            </h2>
+            <p className="mt-1 text-xs leading-5 text-slate-400">
+              Describe the automation you want to build. Gemini will create a draft on the canvas for you to review.
+            </p>
+          </div>
 
           <textarea
-            id="workflow-input"
-            rows={2}
-            value={workflowInput}
-            onChange={(event) =>
-              setWorkflowInput(event.target.value)
-            }
-            placeholder="Describe what you want the workflow to do..."
-            className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs leading-5 text-slate-300 outline-none focus:border-cyan-400/40"
+            value={generationDescription}
+            onChange={(event) => {
+              setGenerationDescription(event.target.value);
+              if (generationError) setGenerationError("");
+            }}
+            rows={3}
+            maxLength={4000}
+            disabled={isGenerating}
+            aria-label="Describe the workflow to generate"
+            placeholder="Example: When a new support request arrives, analyse it with AI, classify its urgency, route urgent requests for review, and return a response."
+            className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-3 text-xs leading-5 text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-400/40 disabled:opacity-60"
           />
-        </div>
 
-        <div className="pb-1 text-[10px] text-slate-500">
-          Backend:{" "}
-          <span className="text-emerald-400">
-            {API_URL}
-          </span>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[10px] leading-4 text-slate-500">
+              AI creates a proposal only. Review and save it yourself; it will not run automatically.
+            </p>
+
+            <button
+              type="button"
+              onClick={generateWorkflow}
+              disabled={isGenerating || generationDescription.trim().length < 10}
+              className="rounded-lg bg-cyan-400 px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isGenerating ? "Generating..." : "Generate workflow"}
+            </button>
+          </div>
+
+          {isGenerating && (
+            <p className="mt-3 text-xs text-cyan-300" role="status">
+              Gemini is designing your workflow...
+            </p>
+          )}
+
+          {generationError && (
+            <p className="mt-3 text-xs text-red-400" role="alert">
+              {generationError}
+            </p>
+          )}
         </div>
-      </div>
+      </section>
 
       {/* MAIN EDITOR */}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-[680px] flex-1">
         {/* NODE LIBRARY */}
-        <aside className="z-10 hidden w-64 shrink-0 flex-col border-r border-white/10 bg-[#0b0f18] p-4 lg:flex">
-          <div className="mb-5">
+        <aside className={`absolute inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-white/10 bg-[#0b0f18] p-5 shadow-2xl transition-transform duration-300 ${isNodeLibraryOpen ? "translate-x-0" : "-translate-x-full"}`}>
+          <div className="mb-6">
             <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-300">
               Node library
             </h2>
@@ -905,7 +1169,7 @@ function WorkflowEditor() {
             </p>
           </div>
 
-          <div className="space-y-2 overflow-y-auto">
+          <div className="space-y-3 overflow-y-auto">
             {nodeLibrary.map((item) => (
               <div
                 key={item.type}
@@ -913,7 +1177,7 @@ function WorkflowEditor() {
                 onDragStart={(event) =>
                   handleDragStart(event, item.type)
                 }
-                className="group flex cursor-grab items-center gap-3 rounded-xl border border-white/5 bg-white/[0.025] p-3 transition hover:border-cyan-400/30 hover:bg-cyan-400/[0.05] active:cursor-grabbing"
+                className="group flex cursor-grab items-center gap-4 rounded-xl border border-white/5 bg-white/[0.025] p-4 transition hover:border-cyan-400/30 hover:bg-cyan-400/[0.05] active:cursor-grabbing"
               >
                 <div
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold"
@@ -953,6 +1217,24 @@ function WorkflowEditor() {
           onDragOver={handleDragOver}
           onDrop={handleDrop}
         >
+          <div className="absolute left-1/2 top-5 z-40 flex -translate-x-1/2 flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsNodeLibraryOpen(!isNodeLibraryOpen)}
+              aria-expanded={isNodeLibraryOpen}
+              className="rounded-lg border border-white/10 bg-[#111827] px-3 py-2 text-xs font-medium text-slate-300 shadow-lg transition hover:border-cyan-400/40 hover:text-cyan-300"
+            >
+              {isNodeLibraryOpen ? "Hide node library" : "Node library"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsConfigurationOpen(!isConfigurationOpen)}
+              aria-expanded={isConfigurationOpen}
+              className="rounded-lg border border-white/10 bg-[#111827] px-3 py-2 text-xs font-medium text-slate-300 shadow-lg transition hover:border-cyan-400/40 hover:text-cyan-300"
+            >
+              {isConfigurationOpen ? "Hide configuration" : "Configuration"}
+            </button>
+          </div>
           <div className="pointer-events-none absolute left-5 top-5 z-10">
             <p className="text-xs font-medium text-slate-300">
               Workflow canvas
@@ -1025,7 +1307,7 @@ function WorkflowEditor() {
         </section>
 
         {/* NODE CONFIGURATION */}
-        <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l border-white/10 bg-[#0b0f18] p-4 xl:flex">
+        <aside className={`absolute inset-y-0 right-0 z-30 flex w-80 max-w-[90%] flex-col overflow-y-auto border-l border-white/10 bg-[#0b0f18] p-5 shadow-2xl transition-transform duration-300 ${isConfigurationOpen ? "translate-x-0" : "translate-x-full"}`}>
           <div className="mb-6">
             <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-300">
               Configuration
@@ -1036,7 +1318,7 @@ function WorkflowEditor() {
           </div>
 
           {selectedNodeData ? (
-            <div className="space-y-5">
+            <div className="space-y-6">
               <div className="flex items-center gap-3 rounded-xl border border-cyan-400/15 bg-cyan-400/[0.04] p-3">
                 <div
                   className="flex h-10 w-10 items-center justify-center rounded-lg text-sm font-semibold"
@@ -1076,7 +1358,7 @@ function WorkflowEditor() {
                   Description
                 </label>
                 <textarea
-                  rows={3}
+                  rows={4}
                   value={selectedNodeData.data.description}
                   onChange={(event) =>
                     updateSelectedNode(
@@ -1142,7 +1424,7 @@ function WorkflowEditor() {
                 <p className="mb-2 text-[11px] font-medium text-slate-400">
                   Node identifier
                 </p>
-                <p className="break-all rounded-lg border border-white/5 bg-white/[0.025] p-3 font-mono text-[10px] text-slate-500">
+                <p className="break-all rounded-xl border border-white/5 bg-white/[0.025] p-4 font-mono text-[10px] text-slate-500">
                   {selectedNodeData.id}
                 </p>
               </div>
@@ -1171,7 +1453,7 @@ function WorkflowEditor() {
       </div>
 
       {/* EXECUTION RESULTS */}
-      <section className="max-h-56 shrink-0 overflow-y-auto border-t border-white/10 bg-[#0b0f18]">
+      <section ref={executionResultsRef} className="shrink-0 scroll-mt-4 border-t border-white/10 bg-[#0b0f18]">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6">
           <div>
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -1194,7 +1476,7 @@ function WorkflowEditor() {
         </div>
 
         {execution && (
-          <div className="space-y-3 px-4 pb-4 md:px-6">
+          <div className="space-y-4 px-5 pb-5 md:px-8">
             <div className="flex flex-wrap items-center gap-4 text-[10px]">
               <span>
                 Status:{" "}
@@ -1221,7 +1503,7 @@ function WorkflowEditor() {
             {execution.node_results.map((result) => (
               <div
                 key={result.node_id}
-                className="rounded-lg border border-white/5 bg-white/[0.025] p-3"
+                className="rounded-xl border border-white/5 bg-white/[0.025] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-200">
@@ -1271,6 +1553,16 @@ function WorkflowEditor() {
               </p>
             )}
 
+            {execution.has_output_data && (
+              <div>
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+                  Structured output
+                </p>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-cyan-400/10 bg-[#080b12] p-3 font-mono text-xs leading-5 text-cyan-200">
+                  {JSON.stringify(execution.output_data, null, 2)}
+                </pre>
+              </div>
+            )}
             {execution.output && (
               <div>
                 <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">

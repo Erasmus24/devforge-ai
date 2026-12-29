@@ -45,6 +45,27 @@ def initialize_visual_workflow_database():
             )
         """)
 
+        existing_columns = {
+            row["name"]
+            for row in cursor.execute(
+                "PRAGMA table_info(visual_workflow_runs)"
+            ).fetchall()
+        }
+
+        structured_columns = {
+            "input_data_json": "TEXT",
+            "has_input_data": "INTEGER NOT NULL DEFAULT 0",
+            "output_data_json": "TEXT",
+            "has_output_data": "INTEGER NOT NULL DEFAULT 0",
+        }
+
+        for column_name, column_definition in structured_columns.items():
+            if column_name not in existing_columns:
+                cursor.execute(
+                    f"ALTER TABLE visual_workflow_runs "
+                    f"ADD COLUMN {column_name} {column_definition}"
+                )
+
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_visual_workflow_runs_workflow_id
@@ -248,10 +269,25 @@ def save_visual_workflow_run(
     duration_seconds: float,
     started_at: str,
     completed_at: str,
+    input_data: Any = None,
+    has_input_data: bool = False,
+    output_data: Any = None,
+    has_output_data: bool = False,
 ) -> str:
     """Persist a visual workflow execution."""
 
     execution_id = str(uuid4())
+
+    input_data_json = (
+        json.dumps(input_data, ensure_ascii=False)
+        if has_input_data
+        else None
+    )
+    output_data_json = (
+        json.dumps(output_data, ensure_ascii=False)
+        if has_output_data
+        else None
+    )
 
     connection = get_database_connection()
 
@@ -268,9 +304,13 @@ def save_visual_workflow_run(
                 error,
                 duration_seconds,
                 started_at,
-                completed_at
+                completed_at,
+                input_data_json,
+                has_input_data,
+                output_data_json,
+                has_output_data
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 execution_id,
@@ -278,11 +318,15 @@ def save_visual_workflow_run(
                 status,
                 input_text,
                 output_text,
-                json.dumps(node_results),
+                json.dumps(node_results, ensure_ascii=False),
                 error,
                 duration_seconds,
                 started_at,
                 completed_at,
+                input_data_json,
+                int(has_input_data),
+                output_data_json,
+                int(has_output_data),
             ),
         )
 
@@ -319,6 +363,18 @@ def get_visual_workflow_runs(
                 "status": row["status"],
                 "input": row["input_text"],
                 "output": row["output_text"],
+                "input_data": (
+                    json.loads(row["input_data_json"])
+                    if row["has_input_data"]
+                    else None
+                ),
+                "has_input_data": bool(row["has_input_data"]),
+                "output_data": (
+                    json.loads(row["output_data_json"])
+                    if row["has_output_data"]
+                    else None
+                ),
+                "has_output_data": bool(row["has_output_data"]),
                 "node_results": json.loads(
                     row["node_results_json"]
                 ),

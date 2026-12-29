@@ -1,7 +1,6 @@
-
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
 
 class WorkflowDefinitionRequest(BaseModel):
@@ -45,7 +44,18 @@ class WorkflowDeleteResponse(BaseModel):
 
 
 class WorkflowExecuteRequest(BaseModel):
-    input: str = Field(min_length=1, max_length=12000)
+    input: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=12000,
+    )
+    data: JsonValue = None
+
+    @model_validator(mode="after")
+    def require_input_or_data(self):
+        if self.input is None and "data" not in self.model_fields_set:
+            raise ValueError("Either input or data must be provided.")
+        return self
 
 
 class WorkflowNodeExecutionResult(BaseModel):
@@ -53,6 +63,8 @@ class WorkflowNodeExecutionResult(BaseModel):
     node_type: str
     status: str
     output: str = ""
+    output_data: JsonValue = None
+    has_output_data: bool = False
     duration_seconds: float = 0.0
     error: str | None = None
     selected_branch: str | None = None
@@ -64,8 +76,35 @@ class WorkflowExecuteResponse(BaseModel):
     workflow_id: str
     status: str
     output: str = ""
+    output_data: JsonValue = None
+    has_output_data: bool = False
     node_results: list[WorkflowNodeExecutionResult] = Field(
         default_factory=list
     )
     error: str | None = None
     duration_seconds: float = 0.0
+
+
+class WorkflowGenerateRequest(BaseModel):
+    description: str = Field(
+        min_length=10,
+        max_length=4000,
+    )
+
+    @model_validator(mode="after")
+    def validate_description(self):
+        if not self.description.strip():
+            raise ValueError("A workflow description is required.")
+        return self
+
+
+class WorkflowGenerateResponse(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    nodes: list[dict[str, Any]] = Field(
+        min_length=2,
+        max_length=20,
+    )
+    edges: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=40,
+    )

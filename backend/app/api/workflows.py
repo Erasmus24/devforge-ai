@@ -11,6 +11,8 @@ from app.models.workflow import (
     WorkflowDeleteResponse,
     WorkflowExecuteRequest,
     WorkflowExecuteResponse,
+    WorkflowGenerateRequest,
+    WorkflowGenerateResponse,
 )
 
 from app.services.visual_workflow_store import (
@@ -27,6 +29,10 @@ from app.services.visual_workflow_service import (
     WorkflowValidationError,
 )
 
+from app.services.workflow_generation_service import (
+    generate_workflow_from_description,
+)
+
 
 router = APIRouter(
     prefix="/api/ai/workflows",
@@ -34,6 +40,37 @@ router = APIRouter(
 )
 
 logger = logging.getLogger(__name__)
+
+
+@router.post(
+    "/generate",
+    response_model=WorkflowGenerateResponse,
+)
+async def generate_workflow(
+    request: WorkflowGenerateRequest,
+):
+    """Generate a workflow proposal from a natural-language description."""
+
+    try:
+        result = await generate_workflow_from_description(
+            request.description
+        )
+
+        return WorkflowGenerateResponse(**result)
+
+    except WorkflowValidationError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
+
+    except Exception as error:
+        logger.exception("Workflow generation failed")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Workflow generation failed. Please try again.",
+        ) from error
 
 
 @router.post(
@@ -221,10 +258,15 @@ async def execute_workflow(
     """Execute a saved visual workflow."""
 
     try:
-        result = await execute_visual_workflow(
-            workflow_id=workflow_id,
-            input_text=request.input,
-        )
+        execute_kwargs = {
+            "workflow_id": workflow_id,
+            "input_text": request.input,
+        }
+
+        if "data" in request.model_fields_set:
+            execute_kwargs["input_data"] = request.data
+
+        result = await execute_visual_workflow(**execute_kwargs)
 
         return WorkflowExecuteResponse(**result)
 
