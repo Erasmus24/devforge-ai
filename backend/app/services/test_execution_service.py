@@ -68,6 +68,8 @@ def validate_project_files(
         )
 
     validated_files = {}
+    seen_filenames = set()
+    seen_directories = {}
     total_size = 0
 
     for filename, source_code in source_files.items():
@@ -103,6 +105,36 @@ def validate_project_files(
             raise ValueError(
                 f"Only Python files are supported: '{filename}'."
             )
+
+        normalized_filename = relative_path.as_posix().casefold()
+
+        if normalized_filename in seen_filenames:
+            raise ValueError(
+                f"Duplicate project filename (case-insensitive): '{filename}'."
+            )
+
+        seen_filenames.add(normalized_filename)
+
+        directory_parts = []
+        for part in relative_path.parts[:-1]:
+            directory_parts.append(part)
+            directory = "/".join(directory_parts)
+            normalized_directory = directory.casefold()
+
+            existing_directory = seen_directories.get(
+                normalized_directory
+            )
+
+            if (
+                existing_directory is not None
+                and existing_directory != directory
+            ):
+                raise ValueError(
+                    "Duplicate project directory "
+                    f"(case-insensitive): '{directory}'."
+                )
+
+            seen_directories[normalized_directory] = directory
 
         if relative_path.name.lower() == GENERATED_TEST_FILENAME.lower():
             raise ValueError(

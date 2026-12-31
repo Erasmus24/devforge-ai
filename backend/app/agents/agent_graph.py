@@ -65,6 +65,12 @@ def route_after_failure_debugging(state: AgentState) -> str:
     Stop the retry cycle when debugging itself fails.
     """
 
+    # Project failure debugging provides analysis only; it does not
+    # modify project files, so rerunning tests would repeat the failure.
+    if state.get("project_files") is not None:
+        return "code_review"
+
+    # Preserve the existing retry behaviour for single-file workflows.
     execution = state.get("test_failure_debugging_execution", {})
 
     if execution.get("status") == "success":

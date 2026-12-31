@@ -146,6 +146,15 @@ def test_missing_failure_debugging_status_routes_to_code_review():
     state = {}
 
     assert route_after_failure_debugging(state) == "code_review"
+def test_project_failure_debugging_routes_directly_to_code_review():
+    state = {
+        "project_files": {
+            "main.py": "def main(): return 42",
+        },
+        "test_failure_debugging_execution": {"status": "success"},
+    }
+
+    assert route_after_failure_debugging(state) == "code_review"
 
 
 
@@ -210,7 +219,10 @@ def _build_graph_with_fake_nodes(
             ],
         }
 
-        if failure_debugging_status == "success":
+        if (
+            failure_debugging_status == "success"
+            and state.get("project_files") is None
+        ):
             updates["retry_count"] = (
                 state.get("retry_count", 0) + 1
             )
@@ -365,6 +377,36 @@ async def test_compiled_graph_stops_after_maximum_retries(
     assert result["retry_count"] == MAX_RETRIES
     assert len(result["agent_execution_history"]) == 8
 
+
+@pytest.mark.asyncio
+async def test_compiled_project_graph_does_not_retry_unchanged_files(
+    monkeypatch,
+):
+    graph, calls = _build_graph_with_fake_nodes(
+        monkeypatch,
+        [False],
+        failure_debugging_status="success",
+    )
+
+    result = await graph.ainvoke({
+        "user_request": "Fix the project.",
+        "project_files": {
+            "main.py": "def main(): return 42",
+        },
+        "retry_count": 0,
+        "agent_execution_history": [],
+    })
+
+    assert calls == [
+        "coding",
+        "debugging",
+        "testing",
+        "test_failure_debugging",
+        "code_review",
+    ]
+    assert result["test_execution_result"]["success"] is False
+    assert result["retry_count"] == 0
+    assert result["code_review_result"] == "Mock code review completed."
 
 @pytest.mark.asyncio
 async def test_compiled_graph_proceeds_to_review_when_failure_debugging_fails(

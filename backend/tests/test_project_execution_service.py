@@ -69,6 +69,46 @@ def test_validate_project_files_rejects_oversized_file():
         validate_project_files({"main.py": oversized_source})
 
 
+def test_validate_project_files_rejects_case_insensitive_duplicates():
+    files = {
+        "Main.py": "print('first')",
+        "main.py": "print('second')",
+    }
+
+    with pytest.raises(ValueError, match="case-insensitive"):
+        validate_project_files(files)
+
+
+def test_validate_project_files_rejects_case_insensitive_directory_collisions():
+    files = {
+        "Services/first.py": "print('first')",
+        "services/second.py": "print('second')",
+    }
+
+    with pytest.raises(ValueError, match="case-insensitive"):
+        validate_project_files(files)
+
+
+def test_validate_project_files_rejects_too_many_files():
+    files = {
+        f"module_{index}.py": "x"
+        for index in range(51)
+    }
+
+    with pytest.raises(ValueError, match="maximum of 50"):
+        validate_project_files(files)
+
+
+def test_validate_project_files_rejects_oversized_total_project():
+    files = {
+        f"module_{index}.py": "x" * 100_000
+        for index in range(6)
+    }
+
+    with pytest.raises(ValueError, match="Total project size"):
+        validate_project_files(files)
+
+
 def test_execute_python_project_tests_writes_project_and_tests(
     monkeypatch,
 ):

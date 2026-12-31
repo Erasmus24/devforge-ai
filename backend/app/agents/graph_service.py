@@ -96,19 +96,27 @@ def format_test_execution_history(
     return "\n".join(history_report)
 
 
-async def run_coding_workflow(user_request: str) -> str:
+async def run_coding_workflow(
+    user_request: str,
+    project_files: dict[str, str] | None = None,
+) -> str:
     """
     Execute the DevForge AI multi-agent workflow
     and generate a consolidated execution report.
     """
     initialize_database()
 
-    result = await agent_graph.ainvoke({
+    initial_state = {
         "user_request": user_request,
         "retry_count": 0,
         "test_execution_history": [],
         "agent_execution_history": [],
-    })
+    }
+
+    if project_files is not None:
+        initial_state["project_files"] = project_files
+
+    result = await agent_graph.ainvoke(initial_state)
 
     # Collect individual agent results.
     coding_result = result.get("coding_result", "")
@@ -134,9 +142,13 @@ async def run_coding_workflow(user_request: str) -> str:
 
     # Persist the completed workflow and its execution history.
     final_test_status = (
-        "passed"
-        if final_execution_result.get("success")
-        else "failed"
+        "not_run"
+        if "test_execution_result" not in result
+        else (
+            "passed"
+            if final_execution_result.get("success")
+            else "failed"
+        )
     )
 
     workflow_id = save_workflow_execution(
@@ -262,7 +274,11 @@ async def run_coding_workflow(user_request: str) -> str:
 
 - Total Docker attempts: {len(test_history)}
 - Debugging retries: {retry_count}
-- Final test status: {"PASSED" if final_execution_result.get("success") else "FAILED"}
+- Final test status: {
+    "NOT RUN"
+    if final_test_status == "not_run"
+    else ("PASSED" if final_test_status == "passed" else "FAILED")
+}
 - Final exit code: {final_execution_result.get("exit_code", "N/A")}
 - Final execution timed out: {final_execution_result.get("timed_out", False)}
 

@@ -15,6 +15,10 @@ class AgentState(TypedDict, total=False):
     # Original user request
     user_request: str
 
+    # Optional multi-file Python project supplied to the workflow
+    project_files: dict[str, str]
+    project_changes: dict[str, str]
+
     # Individual agent results
     coding_result: str
     debugging_result: str

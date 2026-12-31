@@ -16,6 +16,7 @@ from app.services.test_execution_service import (
     execute_python_tests,
     execute_python_project_tests,
     TestExecutionResult,
+    validate_project_files,
 )
 
 from app.services.code_extraction_service import extract_python_code
@@ -76,6 +77,35 @@ class ChatRequest(BaseModel):
             raise ValueError("Prompt cannot be empty or whitespace.")
 
         return value
+
+
+class CodingWorkflowRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+
+    project_files: dict[str, str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=50,
+    )
+
+    @field_validator("prompt")
+    @classmethod
+    def reject_whitespace_only_prompt(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Prompt cannot be empty or whitespace.")
+
+        return value
+
+    @field_validator("project_files")
+    @classmethod
+    def validate_project_files_payload(
+        cls,
+        value: dict[str, str] | None,
+    ) -> dict[str, str] | None:
+        if value is None:
+            return None
+
+        return validate_project_files(value)
 
 
 class ChatResponse(BaseModel):
@@ -494,13 +524,20 @@ async def code_review(request: ChatRequest):
 
 
 @router.post("/workflow/coding", response_model=ChatResponse)
-async def coding_workflow(request: ChatRequest):
+async def coding_workflow(request: CodingWorkflowRequest):
     """
     Execute the Coding Agent through LangGraph.
     """
 
     try:
-        answer = await run_coding_workflow(request.prompt)
+        if request.project_files is None:
+            answer = await run_coding_workflow(request.prompt)
+        else:
+            answer = await run_coding_workflow(
+                request.prompt,
+                project_files=request.project_files,
+            )
+
         return ChatResponse(answer=answer)
 
     except Exception as error:
