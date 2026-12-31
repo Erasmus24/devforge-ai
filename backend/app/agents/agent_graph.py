@@ -37,6 +37,20 @@ def route_after_testing(state: AgentState) -> str:
     return "test_failure_debugging"
 
 
+def route_after_failure_debugging(state: AgentState) -> str:
+    """
+    Retry testing only when failure debugging completed successfully.
+    Stop the retry cycle when debugging itself fails.
+    """
+
+    execution = state.get("test_failure_debugging_execution", {})
+
+    if execution.get("status") == "success":
+        return "testing"
+
+    return "code_review"
+
+
 def build_agent_graph():
     """
     Build and compile the DevForge AI multi-agent workflow.
@@ -83,10 +97,14 @@ def build_agent_graph():
         },
     )
 
-    # After debugging, execute the tests again.
-    workflow.add_edge(
+    # After debugging, retry testing only if failure debugging succeeded.
+    workflow.add_conditional_edges(
         "test_failure_debugging",
-        "testing",
+        route_after_failure_debugging,
+        {
+            "testing": "testing",
+            "code_review": "code_review",
+        },
     )
 
     # Finish after code review.

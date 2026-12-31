@@ -1,4 +1,6 @@
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -55,18 +57,8 @@ from app.services.ml_training_service import ensure_model_storage
 from app.services.mlflow_tracking_service import ensure_mlflow_storage
 
 
-app = FastAPI(
-    title="DevForge AI",
-    description=(
-        "AI-powered Software Engineering Agent "
-        "with visual workflow automation and ML Model Studio."
-    ),
-    version="0.1.0",
-)
-
-
-@app.on_event("startup")
-async def startup_event():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     initialize_evaluation_database()
     initialize_prompt_database()
     initialize_conversation_database()
@@ -89,12 +81,22 @@ async def startup_event():
     # Start automated model monitoring.
     await start_monitoring_scheduler()
 
+    try:
+        yield
+    finally:
+        # Allow the current monitoring cycle to finish before shutdown.
+        await stop_monitoring_scheduler()
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    # Allow the current monitoring cycle to finish before shutdown.
-    await stop_monitoring_scheduler()
 
+app = FastAPI(
+    lifespan=lifespan,
+    title="DevForge AI",
+    description=(
+        "AI-powered Software Engineering Agent "
+        "with visual workflow automation and ML Model Studio."
+    ),
+    version="0.1.0",
+)
 
 app.add_middleware(
     CORSMiddleware,

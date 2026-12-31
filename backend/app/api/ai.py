@@ -2,7 +2,7 @@
 import logging
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.services.llm_service import (
     generate_ai_response,
@@ -68,6 +68,14 @@ def _persist_playground_attempts(
 
 class ChatRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=12000)
+
+    @field_validator("prompt")
+    @classmethod
+    def reject_whitespace_only_prompt(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Prompt cannot be empty or whitespace.")
+
+        return value
 
 
 class ChatResponse(BaseModel):
