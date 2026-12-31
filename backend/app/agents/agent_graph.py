@@ -15,6 +15,28 @@ from app.agents.graph_nodes import (
 MAX_RETRIES = 2
 
 
+def route_after_coding(state: AgentState) -> str:
+    """Proceed to debugging only when coding completed successfully."""
+
+    execution = state.get("coding_execution", {})
+
+    if execution.get("status") == "success":
+        return "debugging"
+
+    return "end"
+
+
+def route_after_debugging(state: AgentState) -> str:
+    """Proceed to testing only when debugging completed successfully."""
+
+    execution = state.get("debugging_execution", {})
+
+    if execution.get("status") == "success":
+        return "testing"
+
+    return "end"
+
+
 def route_after_testing(state: AgentState) -> str:
     """
     Decide whether to proceed to code review
@@ -82,10 +104,26 @@ def build_agent_graph():
 
     workflow.add_node("code_review", code_review_node)
 
-    # Define the initial workflow.
+    # Define the initial workflow with failure-aware routing.
     workflow.add_edge(START, "coding")
-    workflow.add_edge("coding", "debugging")
-    workflow.add_edge("debugging", "testing")
+
+    workflow.add_conditional_edges(
+        "coding",
+        route_after_coding,
+        {
+            "debugging": "debugging",
+            "end": END,
+        },
+    )
+
+    workflow.add_conditional_edges(
+        "debugging",
+        route_after_debugging,
+        {
+            "testing": "testing",
+            "end": END,
+        },
+    )
 
     # Route according to actual Docker test results.
     workflow.add_conditional_edges(
