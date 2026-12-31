@@ -47,6 +47,9 @@ from app.services.visual_workflow_store import (
     initialize_visual_workflow_database,
 )
 from app.services.dataset_service import ensure_storage_directory
+from app.services.payment_approval_store import (
+    initialize_payment_approval_database,
+)
 from app.services.preprocessing_service import ensure_processed_storage
 from app.services.ml_training_service import ensure_model_storage
 from app.services.mlflow_tracking_service import ensure_mlflow_storage
@@ -71,6 +74,7 @@ async def startup_event():
     initialize_evaluation_lab_database()
     initialize_visual_workflow_database()
     ensure_storage_directory()
+    initialize_payment_approval_database()
     ensure_processed_storage()
     ensure_model_storage()
     ensure_mlflow_storage()

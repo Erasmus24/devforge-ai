@@ -1,5 +1,6 @@
 
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 
@@ -13,6 +14,17 @@ from app.models.workflow import (
     WorkflowExecuteResponse,
     WorkflowGenerateRequest,
     WorkflowGenerateResponse,
+    PaymentApprovalDecisionRequest,
+    PaymentApprovalDetailResponse,
+    PaymentApprovalListResponse,
+)
+
+from app.services.payment_approval_store import (
+    create_payment_approval_request,
+    get_payment_approval_request,
+    list_payment_approval_requests,
+    get_payment_approval_decisions,
+    record_payment_approval_decision,
 )
 
 from app.services.visual_workflow_store import (
@@ -52,9 +64,15 @@ async def generate_workflow(
     """Generate a workflow proposal from a natural-language description."""
 
     try:
-        result = await generate_workflow_from_description(
-            request.description
-        )
+        if request.domain is None:
+            result = await generate_workflow_from_description(
+                request.description
+            )
+        else:
+            result = await generate_workflow_from_description(
+                request.description,
+                domain=request.domain,
+            )
 
         return WorkflowGenerateResponse(**result)
 
@@ -135,6 +153,136 @@ async def get_workflows():
             detail="Workflows could not be retrieved.",
         ) from error
 
+
+@router.get(
+    "/payment-approvals",
+    response_model=PaymentApprovalListResponse,
+)
+async def get_payment_approvals(
+    status: Literal["pending", "approved", "rejected"] | None = None,
+):
+    """List payment approval requests, optionally filtered by status."""
+
+    try:
+        approval_requests = list_payment_approval_requests(status=status)
+
+        return PaymentApprovalListResponse(
+            approval_requests=approval_requests,
+            total_requests=len(approval_requests),
+        )
+
+    except Exception as error:
+        logger.exception("Payment approval listing failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Payment approval requests could not be retrieved.",
+        ) from error
+
+
+@router.get(
+    "/payment-approvals/{request_id}",
+    response_model=PaymentApprovalDetailResponse,
+)
+async def get_payment_approval(
+    request_id: str,
+):
+    """Retrieve an approval request and its decision history."""
+
+    try:
+        approval_request = get_payment_approval_request(request_id)
+
+        if approval_request is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Payment approval request not found.",
+            )
+
+        decisions = get_payment_approval_decisions(request_id)
+
+        return PaymentApprovalDetailResponse(
+            request=approval_request,
+            decisions=decisions,
+        )
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        logger.exception("Payment approval retrieval failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Payment approval request could not be retrieved.",
+        ) from error
+
+
+@router.post(
+    "/payment-approvals/{request_id}/decision",
+    response_model=PaymentApprovalDetailResponse,
+)
+async def decide_payment_approval(
+    request_id: str,
+    request: PaymentApprovalDecisionRequest,
+):
+    """Record one explicit human approval or rejection decision."""
+
+    try:
+        approval_request = get_payment_approval_request(request_id)
+
+        if approval_request is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Payment approval request not found.",
+            )
+
+        if approval_request["status"] != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="This payment approval request has already been decided.",
+            )
+
+        updated_request = record_payment_approval_decision(
+            request_id=request_id,
+            decision=request.decision,
+            reviewer_label=request.reviewer_label,
+            reason=request.reason,
+        )
+
+        if updated_request is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Payment approval request not found.",
+            )
+
+        decisions = get_payment_approval_decisions(request_id)
+
+        return PaymentApprovalDetailResponse(
+            request=updated_request,
+            decisions=decisions,
+        )
+
+    except HTTPException:
+        raise
+
+    except ValueError as error:
+        message = str(error)
+
+        if "not found" in message.lower():
+            raise HTTPException(
+                status_code=404,
+                detail=message,
+            ) from error
+
+        raise HTTPException(
+            status_code=409,
+            detail=message,
+        ) from error
+
+    except Exception as error:
+        logger.exception("Payment approval decision failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Payment approval decision could not be recorded.",
+        ) from error
 
 @router.get(
     "/{workflow_id}",
@@ -267,6 +415,39 @@ async def execute_workflow(
             execute_kwargs["input_data"] = request.data
 
         result = await execute_visual_workflow(**execute_kwargs)
+
+        approval_requests = []
+
+        if result.get("status") == "completed":
+            for node_result in result.get("node_results", []):
+                if (
+                    node_result.get("node_type") == "payment_approval"
+                    and node_result.get("status") == "completed"
+                    and node_result.get("has_output_data") is True
+                ):
+                    approval_output = node_result.get("output_data")
+
+                    if (
+                        not isinstance(approval_output, dict)
+                        or not isinstance(approval_output.get("payment"), dict)
+                    ):
+                        raise RuntimeError(
+                            "Payment Approval returned invalid structured payment data."
+                        )
+
+                    approval_request = create_payment_approval_request(
+                        execution_id=result["execution_id"],
+                        payment_details=approval_output["payment"],
+                    )
+
+                    if approval_request is None:
+                        raise RuntimeError(
+                            "Payment Approval request could not be retrieved after creation."
+                        )
+
+                    approval_requests.append(approval_request)
+
+        result["approval_requests"] = approval_requests
 
         return WorkflowExecuteResponse(**result)
 

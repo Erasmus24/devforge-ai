@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import {
@@ -34,6 +34,14 @@ import "@xyflow/react/dist/style.css";
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+type OnboardingTask = {
+  task_id: string;
+  title: string;
+  owner: string;
+  due_date: string;
+  required: boolean;
+};
+
 type WorkflowNodeData = {
   label: string;
   description: string;
@@ -41,7 +49,12 @@ type WorkflowNodeData = {
   icon: string;
   color: string;
   prompt?: string;
+  job_requirements?: string[];
+  evaluation_criteria?: string[];
+  onboarding_tasks?: OnboardingTask[];
   condition_value?: string;
+  categories?: Record<string, string[]>;
+  categories_json?: string;
 };
 
 type WorkflowNode = Node<WorkflowNodeData>;
@@ -255,6 +268,103 @@ const nodeLibrary = [
     description: "Review code quality",
     icon: "REVIEW",
     color: "#f472b6",
+  },
+  {
+    type: "ticket_classification",
+    label: "Ticket Classification",
+    description: "Classify support tickets and assess priority",
+    icon: "TICKET",
+    color: "#2dd4bf",
+  },
+  {
+    type: "sentiment_analysis",
+    label: "Sentiment Analysis",
+    description: "Detect customer sentiment and assess emotional intensity",
+    icon: "SENTIMENT",
+    color: "#a78bfa",
+  },
+  {
+    type: "escalation_assessment",
+    label: "Escalation Assessment",
+    description: "Combine ticket classification and sentiment to determine escalation",
+    icon: "ESCALATE",
+    color: "#f59e0b",
+  },
+  {
+    type: "invoice_extraction",
+    label: "Invoice Extraction",
+    description: "Extract structured invoice details from supplied text",
+    icon: "INVOICE",
+    color: "#2dd4bf",
+  },
+  {
+    type: "invoice_validation",
+    label: "Invoice Validation",
+    description: "Validate invoice fields and financial calculations",
+    icon: "VALIDATE",
+    color: "#34d399",
+  },
+  {
+    type: "transaction_categorization",
+    label: "Transaction Categorisation",
+    description: "Categorise bank transactions and flag uncertain matches for review",
+    icon: "CATEGORIZE",
+    color: "#38bdf8",
+  },
+  {
+    type: "expense_management",
+    label: "Expense Management",
+    description: "Validate expenses, flag duplicates and missing receipts for human review, and calculate totals by currency",
+    icon: "EXPENSE",
+    color: "#34d399",
+  },
+  {
+    type: "bank_reconciliation",
+    label: "Bank Reconciliation",
+    description: "Compare bank statement transactions with ledger records, identify matches and discrepancies, and flag unmatched or ambiguous records for human review",
+    icon: "RECONCILE",
+    color: "#38bdf8",
+  },
+  {
+    type: "financial_reporting",
+    label: "Financial Reporting",
+    description: "Generate read-only income, expenditure, net, and category summaries by currency for a reporting period",
+    icon: "REPORT",
+    color: "#34d399",
+  },  {
+    type: "payment_approval",
+    label: "Payment Approval",
+    description: "Create a pending payment approval request for an explicit human decision; never execute payments",
+    icon: "APPROVAL",
+    color: "#f59e0b",
+  },
+  {
+    type: "resume_parsing",
+    label: "Resume Parsing",
+    description: "Extract factual candidate profile details from supplied resume content",
+    icon: "RESUME",
+    color: "#38bdf8",
+  },
+  {
+    type: "candidate_screening",
+    label: "Candidate Screening",
+    description: "Assess candidate evidence against explicit job requirements with human review",
+    icon: "SCREEN",
+    color: "#818cf8",
+  },
+  {
+    type: "interview_evaluation",
+    label: "Interview Evaluation",
+    description: "Evaluate interview evidence against explicit criteria with human review",
+    icon: "INTERVIEW",
+    color: "#a78bfa",
+  },
+  {
+    type: "employee_onboarding",
+    label: "Employee Onboarding",
+    description: "Plan and track employee onboarding tasks, owners, due dates, and completion",
+    icon: "ONBOARD",
+    color: "#34d399",
   },
   {
     type: "condition",
@@ -551,7 +661,11 @@ function WorkflowEditor() {
         icon: template.icon,
         color: template.color,
         prompt: "",
+        job_requirements: [],
+        evaluation_criteria: [],
+        onboarding_tasks: [],
         condition_value: "",
+        categories_json: "",
       },
     };
 
@@ -565,7 +679,7 @@ function WorkflowEditor() {
 
   function updateSelectedNode(
     field: keyof WorkflowNodeData,
-    value: string
+    value: string | string[] | OnboardingTask[]
   ) {
     if (!selectedNode) return;
 
@@ -598,9 +712,83 @@ function WorkflowEditor() {
     setIsSaving(true);
 
     try {
+      const nodesForSave = nodes.map((node) => {
+        const { categories_json, ...nodeData } = node.data;
+
+        if (nodeData.category === "transaction_categorization") {
+          const rulesText =
+            categories_json ??
+            (nodeData.categories
+              ? JSON.stringify(nodeData.categories)
+              : "");
+
+          if (rulesText.trim()) {
+            let parsedRules: unknown;
+
+            try {
+              parsedRules = JSON.parse(rulesText);
+            } catch {
+              throw new Error(
+                "Transaction categorisation rules must contain valid JSON."
+              );
+            }
+
+            if (
+              !parsedRules ||
+              typeof parsedRules !== "object" ||
+              Array.isArray(parsedRules)
+            ) {
+              throw new Error(
+                "Transaction categorisation rules must be a JSON object."
+              );
+            }
+
+            const rules = parsedRules as Record<string, unknown>;
+
+            if (
+              Object.keys(rules).length === 0 ||
+              Object.entries(rules).some(
+                ([name, keywords]) =>
+                  !name.trim() ||
+                  !Array.isArray(keywords) ||
+                  keywords.length === 0 ||
+                  keywords.some(
+                    (keyword) =>
+                      typeof keyword !== "string" || !keyword.trim()
+                  )
+              )
+            ) {
+              throw new Error(
+                "Each category must have a name and at least one non-empty keyword."
+              );
+            }
+
+            return {
+              ...node,
+              data: {
+                ...nodeData,
+                categories: rules as Record<string, string[]>,
+              },
+            };
+          }
+
+          const { categories, ...nodeDataWithoutRules } = nodeData;
+
+          return {
+            ...node,
+            data: nodeDataWithoutRules,
+          };
+        }
+
+        return {
+          ...node,
+          data: nodeData,
+        };
+      });
+
       const payload = {
         name: workflowName.trim(),
-        nodes,
+        nodes: nodesForSave,
         edges,
       };
 
@@ -1370,12 +1558,284 @@ function WorkflowEditor() {
                 />
               </div>
 
+              {selectedNodeData.data.category === "employee_onboarding" && (
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-slate-400">
+                        Onboarding tasks
+                      </label>
+                      <button
+                        type="button"
+                        disabled={(selectedNodeData.data.onboarding_tasks || []).length >= 100}
+                        onClick={() => {
+                          const tasks = selectedNodeData.data.onboarding_tasks || [];
+                          updateSelectedNode("onboarding_tasks", [
+                            ...tasks,
+                            {
+                              task_id: `task-${Date.now()}`,
+                              title: "",
+                              owner: "",
+                              due_date: "",
+                              required: true,
+                            },
+                          ]);
+                        }}
+                        className="rounded-lg border border-emerald-400/20 px-2 py-1 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        + Add task
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                      Define administrative onboarding tasks, owners and due dates.
+                      Maximum 100 tasks.
+                    </p>
+                  </div>
+
+                  {(selectedNodeData.data.onboarding_tasks || []).length === 0 && (
+                    <p className="rounded-lg border border-dashed border-white/10 p-4 text-center text-[11px] text-slate-500">
+                      No onboarding tasks added yet.
+                    </p>
+                  )}
+
+                  {(selectedNodeData.data.onboarding_tasks || []).map((task, index) => (
+                    <div
+                      key={task.task_id}
+                      className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Task {index + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.filter((item) => item.task_id !== task.task_id)
+                            );
+                          }}
+                          className="text-[10px] text-rose-400 transition hover:text-rose-300"
+                        >
+                          Remove
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Task ID
+                        </label>
+                        <input
+                          value={task.task_id}
+                          onChange={(event) => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.map((item) =>
+                                item.task_id === task.task_id
+                                  ? { ...item, task_id: event.target.value }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="w-full rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Task title
+                        </label>
+                        <input
+                          value={task.title}
+                          onChange={(event) => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.map((item) =>
+                                item.task_id === task.task_id
+                                  ? { ...item, title: event.target.value }
+                                  : item
+                              )
+                            );
+                          }}
+                          placeholder="e.g. Prepare employee workstation"
+                          className="w-full rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Owner
+                        </label>
+                        <input
+                          value={task.owner}
+                          onChange={(event) => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.map((item) =>
+                                item.task_id === task.task_id
+                                  ? { ...item, owner: event.target.value }
+                                  : item
+                              )
+                            );
+                          }}
+                          placeholder="e.g. IT Department"
+                          className="w-full rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] text-slate-400">
+                          Due date
+                        </label>
+                        <input
+                          type="date"
+                          value={task.due_date}
+                          onChange={(event) => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.map((item) =>
+                                item.task_id === task.task_id
+                                  ? { ...item, due_date: event.target.value }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="w-full rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs text-slate-200 outline-none focus:border-cyan-400/40"
+                        />
+                      </div>
+
+                      <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                        <input
+                          type="checkbox"
+                          checked={task.required}
+                          onChange={(event) => {
+                            const tasks = selectedNodeData.data.onboarding_tasks || [];
+                            updateSelectedNode(
+                              "onboarding_tasks",
+                              tasks.map((item) =>
+                                item.task_id === task.task_id
+                                  ? { ...item, required: event.target.checked }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="accent-emerald-400"
+                        />
+                        Required onboarding task
+                      </label>
+                    </div>
+                  ))}
+
+                  <p className="text-[10px] leading-4 text-slate-500">
+                    Connect this node to an upstream node that supplies structured
+                    employee data. Completion tracking is supplied through the
+                    workflow input.
+                  </p>
+                </div>
+              )}
+
+              {selectedNodeData.data.category === "interview_evaluation" && (
+                <div>
+                  <label className="mb-2 block text-[11px] font-medium text-slate-400">
+                    Interview evaluation criteria
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={(selectedNodeData.data.evaluation_criteria || []).join("\n")}
+                    onChange={(event) =>
+                      updateSelectedNode(
+                        "evaluation_criteria",
+                        event.target.value
+                          .split("\n")
+                          .map((criterion) => criterion.trim().slice(0, 500))
+                          .filter(Boolean)
+                          .slice(0, 50)
+                      )
+                    }
+                    placeholder={"Enter one job-related evaluation criterion per line...\nExample: Explains technical decisions clearly"}
+                    className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs leading-5 text-slate-300 outline-none focus:border-cyan-400/40"
+                  />
+                  <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                    Add up to 50 criteria, each no longer than 500 characters.
+                    Assess only job-related interview evidence. Every evaluation requires human review.
+                    No automated scores, rankings, hiring or rejection decisions are produced.
+                  </p>
+                </div>
+              )}
+
+              {selectedNodeData.data.category === "candidate_screening" && (
+                <div>
+                  <label className="mb-2 block text-[11px] font-medium text-slate-400">
+                    Job requirements
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={(selectedNodeData.data.job_requirements || []).join("\n")}
+                    onChange={(event) =>
+                      updateSelectedNode(
+                        "job_requirements",
+                        event.target.value
+                          .split("\n")
+                          .map((requirement) => requirement.trim())
+                          .filter(Boolean)
+                      )
+                    }
+                    placeholder={"Enter one job-related requirement per line...\nExample: 3+ years of React experience"}
+                    className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 text-xs leading-5 text-slate-300 outline-none focus:border-cyan-400/40"
+                  />
+                  <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                    Add up to 50 requirements, each no longer than 500 characters.
+                    Screening assesses job-related evidence only and always requires human review.
+                    It does not rank or automatically reject candidates.
+                  </p>
+                </div>
+              )}
+              {selectedNodeData.data.category === "transaction_categorization" && (
+                <div>
+                  <label className="mb-2 block text-[11px] font-medium text-slate-400">
+                    Transaction category rules (JSON)
+                  </label>
+                  <textarea
+                    rows={10}
+                    spellCheck={false}
+                    value={
+                      selectedNodeData.data.categories_json ??
+                      (selectedNodeData.data.categories
+                        ? JSON.stringify(selectedNodeData.data.categories, null, 2)
+                        : "")
+                    }
+                    onChange={(event) =>
+                      updateSelectedNode("categories_json", event.target.value)
+                    }
+                    placeholder={'{\n  "groceries": ["checkers", "pick n pay"],\n  "transport": ["fuel", "petrol"],\n  "income": ["salary", "payroll"]\n}'}
+                    className="w-full resize-y rounded-lg border border-white/10 bg-[#080b12] px-3 py-2 font-mono text-xs leading-5 text-slate-300 outline-none focus:border-cyan-400/40"
+                  />
+                  <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                    Define category names and matching keywords. Leave blank to use
+                    the built-in Finance categories. Transactions arrive through
+                    structured workflow input. Ambiguous or unmatched transactions
+                    are flagged for human review.
+                  </p>
+                </div>
+              )}
+
               {[
                 "gemini",
                 "coding",
                 "debugging",
                 "testing",
                 "review",
+                "ticket_classification",
+                "sentiment_analysis",
+                "invoice_extraction",
+                "resume_parsing",
+                "candidate_screening",
+                "interview_evaluation",
               ].includes(selectedNodeData.data.category) && (
                 <div>
                   <label className="mb-2 block text-[11px] font-medium text-slate-400">

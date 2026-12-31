@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
@@ -71,6 +71,52 @@ class WorkflowNodeExecutionResult(BaseModel):
     skip_reason: str | None = None
 
 
+class PaymentApprovalRequestResponse(BaseModel):
+    request_id: str
+    execution_id: str
+    payment_details: dict[str, Any]
+    status: Literal["pending", "approved", "rejected"]
+    created_at: str
+    updated_at: str
+
+
+class PaymentApprovalDecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    reviewer_label: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_reviewer_details(self):
+        if not self.reviewer_label.strip():
+            raise ValueError("A reviewer label is required.")
+        if not self.reason.strip():
+            raise ValueError("A decision reason is required.")
+        return self
+
+
+class PaymentApprovalDecisionResponse(BaseModel):
+    decision_id: str
+    request_id: str
+    decision: Literal["approved", "rejected"]
+    reviewer_label: str
+    reviewer_identity_verified: bool
+    reason: str
+    decided_at: str
+
+
+class PaymentApprovalDetailResponse(BaseModel):
+    request: PaymentApprovalRequestResponse
+    decisions: list[PaymentApprovalDecisionResponse] = Field(
+        default_factory=list
+    )
+
+
+class PaymentApprovalListResponse(BaseModel):
+    approval_requests: list[PaymentApprovalRequestResponse] = Field(
+        default_factory=list
+    )
+    total_requests: int
+
 class WorkflowExecuteResponse(BaseModel):
     execution_id: str
     workflow_id: str
@@ -83,6 +129,7 @@ class WorkflowExecuteResponse(BaseModel):
     )
     error: str | None = None
     duration_seconds: float = 0.0
+    approval_requests: list[PaymentApprovalRequestResponse] = Field(default_factory=list)
 
 
 class WorkflowGenerateRequest(BaseModel):
@@ -90,6 +137,14 @@ class WorkflowGenerateRequest(BaseModel):
         min_length=10,
         max_length=4000,
     )
+
+    domain: Literal[
+        "customer_support",
+        "finance",
+        "human_resources",
+        "software_engineering",
+        "business_automation",
+    ] | None = None
 
     @model_validator(mode="after")
     def validate_description(self):

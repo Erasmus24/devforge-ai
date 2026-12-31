@@ -1,4 +1,4 @@
-﻿import json
+import json
 
 import pytest
 
@@ -278,3 +278,138 @@ async def test_rejects_blank_description():
 def test_parse_model_json_rejects_non_object_response():
     with pytest.raises(WorkflowValidationError, match="JSON object"):
         service._parse_model_json(json.dumps(["not", "an", "object"]))
+
+
+def test_domain_instruction_includes_core_and_general_nodes():
+    instruction, allowed = (
+        service._build_domain_generation_system_instruction(
+            "customer_support"
+        )
+    )
+
+    assert "Selected workflow domain:" in instruction
+    assert "trigger" in instruction
+    assert "gemini" in instruction
+    assert "condition" in instruction
+    assert "output" in instruction
+
+    assert {"trigger", "gemini", "condition", "output"} <= allowed
+    assert "coding" not in allowed
+    assert "debugging" not in allowed
+    assert "testing" not in allowed
+    assert "review" not in allowed
+
+
+def test_domain_instruction_includes_selected_domain_nodes_only():
+    _, support_categories = (
+        service._build_domain_generation_system_instruction(
+            "customer_support"
+        )
+    )
+    _, engineering_categories = (
+        service._build_domain_generation_system_instruction(
+            "software_engineering"
+        )
+    )
+
+    assert "coding" not in support_categories
+    assert "coding" in engineering_categories
+    assert "debugging" in engineering_categories
+    assert "testing" in engineering_categories
+    assert "review" in engineering_categories
+
+
+@pytest.mark.asyncio
+async def test_domain_generation_passes_domain_instruction_to_model(monkeypatch):
+    received = {}
+
+    async def fake_generate_ai_response(**kwargs):
+        received.update(kwargs)
+        return json.dumps(valid_workflow())
+
+    monkeypatch.setattr(
+        service,
+        "generate_ai_response",
+        fake_generate_ai_response,
+    )
+
+    await service.generate_workflow_from_description(
+        "Create a customer support workflow.",
+        domain="customer_support",
+    )
+
+    expected_instruction, _ = (
+        service._build_domain_generation_system_instruction(
+            "customer_support"
+        )
+    )
+
+    assert received["system_instruction"] == expected_instruction
+
+
+@pytest.mark.asyncio
+async def test_domain_generation_rejects_node_from_another_domain(monkeypatch):
+    workflow = valid_workflow()
+    workflow["nodes"][1]["category"] = "coding"
+    mock_gemini(monkeypatch, json.dumps(workflow))
+
+    with pytest.raises(
+        WorkflowValidationError,
+        match="unsupported node category",
+    ):
+        await service.generate_workflow_from_description(
+            "Create a customer support workflow.",
+            domain="customer_support",
+        )
+
+
+@pytest.mark.asyncio
+async def test_generation_without_domain_preserves_legacy_instruction(
+    monkeypatch,
+):
+    received = {}
+
+    async def fake_generate_ai_response(**kwargs):
+        received.update(kwargs)
+        return json.dumps(valid_workflow())
+
+    monkeypatch.setattr(
+        service,
+        "generate_ai_response",
+        fake_generate_ai_response,
+    )
+
+    await service.generate_workflow_from_description(
+        "Create a customer support workflow."
+    )
+
+    assert received["system_instruction"] == (
+        service.GENERATION_SYSTEM_INSTRUCTION
+    )
+
+
+@pytest.mark.asyncio
+async def test_invalid_domain_is_rejected_before_model_call(monkeypatch):
+    called = False
+
+    async def fake_generate_ai_response(**kwargs):
+        nonlocal called
+        called = True
+        return json.dumps(valid_workflow())
+
+    monkeypatch.setattr(
+        service,
+        "generate_ai_response",
+        fake_generate_ai_response,
+    )
+
+    with pytest.raises(
+        WorkflowValidationError,
+        match="Unsupported workflow domain",
+    ):
+        await service.generate_workflow_from_description(
+            "Create a workflow.",
+            domain="unknown_domain",
+        )
+
+    assert called is False
